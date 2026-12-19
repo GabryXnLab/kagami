@@ -282,6 +282,19 @@ class SiteChapterStore {
     }
   }
 
+  /// Quando nessuna tavola di nessun capitolo è più in coda o in arrivo: il
+  /// precarico del capitolo dopo continua a scrivere anche a lettura finita.
+  Future<void> idle() async {
+    while (true) {
+      final pending = [
+        for (final job in _jobs.values)
+          if (!job.done.isCompleted) job.done.future.then<void>((_) {}, onError: (_) {}),
+      ];
+      if (pending.isEmpty) return;
+      await Future.wait(pending);
+    }
+  }
+
   _Job _job(SiteChapter chapter, int index) {
     final id = '${chapter.key}#$index';
     return _jobs[id] ??= _Job(id, chapter, index)..done.future.ignore();

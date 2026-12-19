@@ -109,7 +109,10 @@ void main() {
     asked = 0;
   });
 
-  tearDown(() => root.delete(recursive: true));
+  tearDown(() async {
+    await store.idle();
+    await root.delete(recursive: true);
+  });
 
   Future<StreamedChapter> target() => streamTarget(
         store: store,

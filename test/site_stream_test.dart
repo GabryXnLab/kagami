@@ -98,7 +98,10 @@ void main() {
     chapter = series.chapters.firstWhere((c) => c.id == 'j81vxA6Y');
   });
 
-  tearDown(() => root.delete(recursive: true));
+  tearDown(() async {
+    await store.idle();
+    await root.delete(recursive: true);
+  });
 
   Future<void> readAll(SiteChapter opened) =>
       Future.wait([for (var i = 0; i < opened.pages.length; i++) store.page(opened, i)]);

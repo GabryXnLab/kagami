@@ -8718,6 +8718,78 @@ abstract class AppLocalizations {
   /// In it, this message translates to:
   /// **'Ultimo controllo: {when}'**
   String sitesCatalogChecked(String when);
+
+  /// Dopo «Riprova»: la sonda dice ancora che non c'è rete.
+  ///
+  /// In it, this message translates to:
+  /// **'Ancora nessuna connessione. Si riprova da sé appena torna la rete.'**
+  String get networkStillOffline;
+
+  /// Scheda serie: etichetta dell'icona su un capitolo non scaricato ma già intero nella cache della lettura dal sito
+  ///
+  /// In it, this message translates to:
+  /// **'Nella cache: si apre anche senza rete'**
+  String get seriesChapterCachedOffline;
+
+  /// Impostazioni, Spazio: titolo della riga del tetto della cache della lettura dai siti
+  ///
+  /// In it, this message translates to:
+  /// **'Cache della lettura dai siti'**
+  String get settingsStreamCacheTitle;
+
+  /// Impostazioni, Spazio: sottotitolo della riga del tetto; {limit} è il tetto, es. «500 MB»
+  ///
+  /// In it, this message translates to:
+  /// **'Le tavole lette dal sito restano fino a {limit}; poi si butta il capitolo aperto da più tempo'**
+  String settingsStreamCacheNote(String limit);
+
+  /// Impostazioni, Spazio: titolo dell'interruttore del precarico con i dati mobili
+  ///
+  /// In it, this message translates to:
+  /// **'Precarica anche con i dati'**
+  String get settingsStreamPrefetchTitle;
+
+  /// Impostazioni, Spazio: sottotitolo dell'interruttore del precarico
+  ///
+  /// In it, this message translates to:
+  /// **'Per ora l\'app non distingue Wi-Fi e dati mobili e precarica sempre il capitolo dopo: questo interruttore avrà effetto quando la distinzione ci sarà'**
+  String get settingsStreamPrefetchNote;
+
+  /// Anteprima rapida (pressione lunga su una serie): pulsante che apre la scheda completa
+  ///
+  /// In it, this message translates to:
+  /// **'Apri la scheda'**
+  String get previewOpenSeries;
+
+  /// Anteprima rapida: capitoli letti sul totale della serie
+  ///
+  /// In it, this message translates to:
+  /// **'{read} di {total} capitoli letti'**
+  String previewProgress(int read, int total);
+
+  /// Anteprima rapida: capitoli arrivati dall'ultima apertura della scheda
+  ///
+  /// In it, this message translates to:
+  /// **'{count, plural, =1{1 capitolo nuovo} other{{count} capitoli nuovi}}'**
+  String previewNewChapters(int count);
+
+  /// Anteprima rapida: suggerimento del pulsante che scarica sul telefono il prossimo capitolo da leggere
+  ///
+  /// In it, this message translates to:
+  /// **'Scarica il prossimo'**
+  String get previewDownloadNext;
+
+  /// Anteprima rapida: numero dell'ultimo capitolo uscito
+  ///
+  /// In it, this message translates to:
+  /// **'Ultimo uscito: cap. {number}'**
+  String previewLatestChapter(String number);
+
+  /// Anteprima rapida: pulsante che riprende la lettura dal capitolo indicato (etichetta del capitolo)
+  ///
+  /// In it, this message translates to:
+  /// **'Riprendi · {chapter}'**
+  String previewResume(String chapter);
 }
 
 class _AppLocalizationsDelegate

@@ -235,11 +235,7 @@ class LibraryProblemView extends ConsumerWidget {
       message: message,
       action: Column(
         children: [
-          KButton(
-            label: action,
-            icon: LucideIcons.refreshCw,
-            onPressed: onPressed,
-          ),
+          KRetryButton(label: action, filled: true, onPressed: onPressed),
           if (ref.watch(libraryRootProvider) != null) ...[
             const SizedBox(height: 10),
             TextButton(

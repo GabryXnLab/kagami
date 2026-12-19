@@ -8,37 +8,18 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:kagami_archive/declarative.dart';
 import 'package:kagami_archive/model.dart';
 import 'package:kagami_archive/providers.dart' show providerById;
-import 'package:sentry_flutter/sentry_flutter.dart';
-
 import 'catalog_sync.dart';
+import 'error_reports.dart';
+
+export 'error_reports.dart' show sentryTags;
 
 /// Il `ProviderChanged` di [site] alla versione [version] della definizione in
 /// uso (`builtin` per i siti inclusi).
 typedef ProviderChangedReport = void Function(ProviderChanged error, String site, String version);
 
-/// I tag Sentry di un guasto: solo fase e campo; `detail` e `url` restano sul
-/// telefono perché l'indirizzo può contenere la ricerca dell'utente.
-Map<String, String> sentryTags(ProviderChanged error, String site, String version) {
-  final fault = error.fault;
-  return {
-    'site': site,
-    'version': version,
-    if (fault != null) 'phase': fault.phase,
-    if (fault?.field != null) 'field': fault!.field!,
-  };
-}
-
-void reportToSentry(ProviderChanged error, String site, String version) {
-  if (!Sentry.isEnabled) return;
-  Sentry.captureException(
-    error,
-    withScope: (scope) async {
-      for (final MapEntry(:key, :value) in sentryTags(error, site, version).entries) {
-        await scope.setTag(key, value);
-      }
-    },
-  );
-}
+/// Il guasto va a Sentry con impronta sito + fase + campo, una volta per sessione.
+void reportToSentry(ProviderChanged error, String site, String version) =>
+    ErrorReports.instance.siteFault(site, error, version);
 
 class CatalogRecheck {
   CatalogRecheck({

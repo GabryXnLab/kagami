@@ -225,6 +225,10 @@ dart analyze && dart test
   Con `--record <cartella>` salva la cassetta e scrive `expect.json` dall'esito:
   **si rilegge a mano prima del commit**, perché diventa la verità per tutte le
   definizioni che verranno. `--record` vale solo con `--live`.
+  `--chapter <id>` legge le tavole di quel capitolo invece del primo, e con
+  `--record` scrive in `expect.json` `chapter` e `pages`, il numero **esatto** di
+  tavole: è il modo di fissare un capitolo che una riserva dava monco (MangaK,
+  dicembre 2026: 3 tavole d'anteprima su 13).
 - **Lint.** `lint` esce con 1 se c'è un errore (una sola strategia sui campi
   critici è un avviso, non un errore). `build` rifà lo stesso controllo e non
   scrive nulla se ci sono errori.
@@ -618,7 +622,9 @@ la sonda legge).
 `query` (o `url`) è il canarino usato per registrarla; il resto è l'esito
 atteso: id della serie, titolo, numero minimo di capitoli (minimo e non
 esatto, perché una cassetta registrata dopo deve poter avere più capitoli
-senza riscrivere quelle di prima), indirizzo della prima tavola.
+senza riscrivere quelle di prima), indirizzo della prima tavola. Facoltativi
+`chapter` (id del capitolo di cui leggere le tavole, al posto del primo) e
+`pages` (quante tavole, esatte: un capitolo non cresce).
 
 ### Pulita per costruzione
 

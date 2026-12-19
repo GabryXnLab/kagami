@@ -412,7 +412,8 @@ class DeclarativeProvider extends Provider {
         fault: SiteFault('pages', field: '$where.pages.items', detail: 'elenco vuoto', url: address),
       );
     }
-    return ChapterContent(pages, const {});
+    final reserve = _spec.chapter.fallback.indexOf(spec);
+    return ChapterContent(pages, const {}, reserve: reserve < 0 ? null : reserve + 2);
   }
 
   @override

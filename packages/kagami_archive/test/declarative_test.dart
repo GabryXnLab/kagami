@@ -1256,10 +1256,12 @@ void expectAndFallback() {
       expect([for (final page in content.pages) page.url], ['https://cdn.mangak.io/r/1.webp', 'https://cdn.mangak.io/r/2.webp']);
       expect(http.asked, [pagesApi, reserveApi]);
       expect(trace.degraded, ['chapter#2', 'chapter.fallback[0].pages.items#2']);
+      // Il contenuto stesso dice da quale riserva viene: l'archiviatore non lo scrive.
+      expect(content.reserve, 2);
       // Col principale buono la riserva non si chiede.
       final good = MapHttp({pagesApi: jsonEncode({'pages': [{'file': '1.webp'}]}), reserveApi: images});
       final clean = SiteTrace();
-      await clean.run(() => site.fetchPages(chapter, good));
+      expect((await clean.run(() => site.fetchPages(chapter, good))).reserve, isNull);
       expect(good.asked, [pagesApi]);
       expect(clean.degraded, isEmpty);
     });

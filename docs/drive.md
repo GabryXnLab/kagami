@@ -25,6 +25,12 @@ Fatti d'area spostati dal `CLAUDE.md` di root. Codice: `lib/src/data/drive*.dart
   I download riprendono con `Range`, quindi un file `.part` non si cancella
   per un errore di rete. Chi aggiunge una richiesta a Drive passa da
   `DriveClient`, che sa tutto questo.
+  Tornando in primo piano `AppShell` chiama `NetworkMonitor.resumed()`: una sonda
+  da capo (non quella rimasta appesa sui socket sospesi), un secondo tentativo dopo
+  2 s prima di dire «offline», e con la rete si rilegge la libreria se diceva
+  ancora «nessuna connessione». Ogni «Riprova» di rete è un `KRetryButton` su
+  `retryOffline` (`ui/drive_ui.dart`): gira finché il controllo e la rilettura non
+  finiscono, e se la rete manca ancora lo dice (S6 delle correzioni di dicembre).
 - **La cache di Drive butta per capitolo, non per tavola.** I nomi dei file
   sono impronte, quindi il lettore annota quali tavole fanno ogni capitolo
   aperto (`RemoteFiles.rememberChapter`) e `planCache` in `data/drive.dart`

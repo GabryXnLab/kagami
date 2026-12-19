@@ -475,12 +475,7 @@ class Archiver {
 
   Future<({Uint8List body, String extension})> _image(String url, String referer) async {
     await _pacer.wait();
-    final result = await http.get(url, limit: 30000000, referer: referer);
-    final extension = imageExtension(result.body);
-    if (!result.contentType.startsWith('image/')) {
-      throw const ProviderError('Il provider non ha restituito un’immagine.');
-    }
-    return (body: result.body, extension: extension);
+    return fetchImage(http, url, referer);
   }
 
   /// Riscrive `index.json`, `pages.json` e la riga in libreria.
@@ -524,7 +519,19 @@ class Archiver {
   Future<Future<void> Function()> _chapter(String folder, Chapter chapter, List<int> counts) async {
     await _pacer.wait();
     final content = await provider.fetchPages(chapter, http);
-    final path = p.posix.join(folder, 'chapters', chapterFolderName(chapter));
+    // Tavole da una riserva: possono essere un'anteprima, e scritte qui
+    // diventerebbero un capitolo «intero» che nessuno riscarica. Quello che
+    // c'è sulla destinazione resta com'è.
+    if (content.reserve case final reserve?) {
+      throw ProviderChanged(
+        'Tavole da una strada di riserva del sito, capitolo non scritto: ${chapter.title}.',
+        fault: SiteFault('pages',
+            field: 'chapter#$reserve',
+            detail: '${content.pages.length} tavole dalla riserva, la via principale non le ha date',
+            url: chapter.url),
+      );
+    }
+    final path =p.posix.join(folder, 'chapters', chapterFolderName(chapter));
     final stored = await store.filesIn(path);
     final storedManifest = stored.containsKey(chapterManifestFile)
         ? await store.readJson(p.posix.join(path, chapterManifestFile))
@@ -791,4 +798,17 @@ List<Map<String, Object?>> chapterEntries(
     }
   }
   return result;
+}
+
+/// Una tavola o una copertina come la scarica l'archiviatore: al massimo
+/// 30 MB, con il [referer] della pagina del sito, e solo se il sito dice che
+/// è un'immagine. Pubblica perché il lettore in streaming (`site_stream.dart`
+/// nell'app) scarichi le tavole con gli stessi controlli.
+Future<({Uint8List body, String extension})> fetchImage(ProviderHttp http, String url, String referer) async {
+  final result = await http.get(url, limit: 30000000, referer: referer);
+  final extension = imageExtension(result.body);
+  if (!result.contentType.startsWith('image/')) {
+    throw const ProviderError('Il provider non ha restituito un’immagine.');
+  }
+  return (body: result.body, extension: extension);
 }

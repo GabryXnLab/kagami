@@ -13,6 +13,7 @@ import 'package:kagami_archive/renderer.dart' show installPageRenderer;
 import 'package:kagami_archive/remote.dart' show ServerSetup;
 import 'package:path/path.dart' as p;
 
+import 'alerts.dart';
 import 'api.dart';
 import 'browser.dart';
 import 'browser_container.dart';
@@ -22,6 +23,8 @@ import 'google.dart';
 import 'identity.dart';
 import 'ticket.dart';
 import 'images.dart';
+import 'reporter.dart';
+import 'health_report.dart';
 import 'shares.dart';
 import 'users.dart';
 import 'worker.dart';
@@ -38,6 +41,7 @@ class ServerSpace implements UserSpace {
     PageBrowser? browser,
     int? checkMinutes,
     ServerCatalog? catalog,
+    ErrorReporter? reporter,
   }) async {
     final files = ArchiveFiles(directory.path);
     final drive = UserDrive(File(p.join(directory.path, 'drive.json')), client);
@@ -51,6 +55,7 @@ class ServerSpace implements UserSpace {
       catalog: catalog,
       folder: () => drive.folderId,
       browser: browser,
+      alerts: reporter == null ? null : ServerAlerts(reporter, files.directory),
     )..start();
     return ServerSpace._(directory, files, drive, worker);
   }
@@ -185,6 +190,7 @@ Future<void> serve(ServerPaths paths, {String? host, int? port, String? setup, v
     out('Catalogo dei siti: serial ${catalog.serial} dalla cache, ${catalog.urls.length} indirizzi.');
     unawaited(catalog.refresh());
   }
+  final reporter = ErrorReporter.fromEnvironment(Platform.environment, log: out);
   final spaces = <String, ServerSpace>{};
   final accounts = applied == null
       ? null
@@ -198,6 +204,7 @@ Future<void> serve(ServerPaths paths, {String? host, int? port, String? setup, v
             browser: browser,
             checkMinutes: config.checkMinutes,
             catalog: catalog,
+            reporter: reporter,
           ),
         );
   final id = await serverIdentity(paths);
@@ -211,6 +218,9 @@ Future<void> serve(ServerPaths paths, {String? host, int? port, String? setup, v
     images: vips,
     browser: browser != null,
     catalog: catalog,
+    health: accounts == null
+        ? null
+        : () async => serverHealth([for (final member in await accounts.list()) paths.user(member.email)]),
   );
 
   final server = await HttpServer.bind(host ?? config.host, port ?? config.port);
@@ -230,6 +240,9 @@ Future<void> serve(ServerPaths paths, {String? host, int? port, String? setup, v
   } else {
     out('Siti dietro la verifica del browser: saltati nei controlli (manca Chromium).');
   }
+  out(reporter == null
+      ? 'Errori: solo nel log (KAGAMI_SENTRY_DSN non impostato).'
+      : 'Errori: anche a ${reporter.dsn.envelope.host} (KAGAMI_SENTRY_DSN).');
   if (accounts == null) {
     out('Nessuna configurazione: avvia il server col comando che genera l\'app '
         '(Altro → Scarica un manga → Server → Crea il tuo server).');
@@ -251,6 +264,7 @@ Future<void> serve(ServerPaths paths, {String? host, int? port, String? setup, v
       if (why == null) continue;
       timer.cancel();
       out('Bloccato per $email: $why. Il server si riavvia.');
+      await space.worker.alerts?.stuck(why);
       // La riga deve arrivare al log di Docker prima che il processo esca.
       await Future.any([stdout.flush(), Future<void>.delayed(const Duration(seconds: 2))]);
       exit(75);

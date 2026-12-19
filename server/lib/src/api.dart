@@ -76,7 +76,11 @@ class ServerApi {
     this.id,
     this.tickets,
     this.catalog,
+    this.health,
   });
+
+  /// `GET /v2/health`, senza token; `null` risponde solo con i nomi.
+  final Future<Map<String, Object?>> Function()? health;
 
   /// Il catalogo dei siti; `null` se non è configurato.
   final ServerCatalog? catalog;
@@ -147,7 +151,7 @@ class ServerApi {
   Future<(int, Object?)> _route(HttpRequest request) async {
     final segments = request.uri.pathSegments.where((segment) => segment.isNotEmpty).toList();
     final method = request.method;
-    // La sola risposta senza token: dice che qui c'è un Kagami Server, e
+    // Una delle due risposte senza token: dice che qui c'è un Kagami Server, e
     // serve a Docker per sapere se è vivo. Nient'altro.
     if (segments.isEmpty && method == 'GET') {
       return (HttpStatus.ok, {
@@ -156,6 +160,10 @@ class ServerApi {
         'id': ?id,
         if (tickets != null) 'features': ['tickets'],
       });
+    }
+    // L'altra, per chi sorveglia: solo ore e conteggi, mai email o titoli.
+    if (method == 'GET' && segments.length == 2 && segments[0] == 'v$apiVersion' && segments[1] == 'health') {
+      return (HttpStatus.ok, await health?.call() ?? {'service': 'kagami-server', 'ok': true, 'accounts': 0});
     }
     if (segments.isEmpty || segments.first != 'v$apiVersion') {
       throw const ApiError(HttpStatus.notFound, 'not_found', 'Indirizzo sconosciuto.');

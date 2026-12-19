@@ -1,7 +1,7 @@
 # Il social (contratto)
 
 La «Comunità» di Kagami: profili, classifiche, post sulle serie, commenti, messaggi privati fra lettori
-che usano lo stesso backend. Sta sul backend **di chi compila** (`backend/`, compatibile Supabase): solo
+che usano lo stesso backend. Sta sul backend della comunità ufficiale (`backend/social/`, compatibile Supabase): solo
 tabelle, regole (RLS), trigger e il realtime; nessuna funzione chiamata dall'app, nessun servizio in più.
 Codice: `lib/src/data/social/` (tipi e interfacce: `profile.dart`, `content.dart`, `backend.dart`),
 schermate in `lib/src/ui/social_*.dart`. Questo documento è l'originale: una regola nuova nasce qui, poi
@@ -75,67 +75,17 @@ seguo; valore iniziale), `mutual`, `nobody`. Si può sempre rispondere a chi ti 
 lo sa. **Bloccare** è sul backend ed è reciproco: nessuno dei due vede l'altro né gli scrive, e i legami
 fra i due cadono. Il bloccato non viene avvisato: ogni rifiuto è lo stesso «non è stato possibile».
 
-## Tabelle (`backend/`, migrazione di F7.2)
+## Tabelle e prove (nel backend privato)
 
-Tutte in `public`, RLS accesa, `anon` senza niente. Ogni `uuid` di persona è `auth.uid()`.
+Tabelle, colonne, regole RLS, trigger, limiti di frequenza e casi che `rls-test.sql` deve provare stanno in
+`backend/social/README.md`, che **non** è nel repo pubblico (`.github/public-sync/exclude`): qui restano
+il contratto verso l'app e le regole visibili all'utente. Una regola nuova nasce qui, poi lì, poi nel codice.
 
-| Tabella | Colonne | Chi legge | Chi scrive |
-|---|---|---|---|
-| `profiles` | `id` (PK, → `auth.users` a cascata), `name` 2..24, `bio` ≤160, `photo` <512 null, `audience`, `messages`, `since date`, `totals jsonb`, `streak jsonb`, `week_id`, `week_chapters`, `month_id`, `month_chapters`, `genres jsonb` (≤8 di `{name<40, share 0..100}`), `kinds jsonb`, `series jsonb` null (≤10 di `{title<120, chapters}`), `activity jsonb` null (14 interi), `updated_at` (del backend) | `vede(io, id)` | solo `id = auth.uid()` |
-| `follows` | `follower`, `followee` (PK insieme, → `profiles` a cascata, diversi), `follower_name` (lo mette il backend dal profilo), `at` | i due | inserisce e rinomina chi segue; toglie uno dei due |
-| `blocks` | `blocker`, `blocked` (PK, → `auth.users`), `at` | solo chi blocca | solo chi blocca |
-| `posts` | `id`, `author` (→ `profiles` a cascata), `kind` (`note`, `review`, `recommendation`), `body` 1..2000, `series_ref` e `series_title` <120 null, `rating` 1..10 null, `spoiler`, `chapter numeric` null, `at`, `likes`, `comments`, `flags` (i tre contatori: trigger) | `vede(io, author)` | inserisce e toglie l'autore; **nessuno modifica** |
-| `comments` | `id`, `post` (→ a cascata), `author`, `parent` null (→ `comments` a cascata), `body` 1..1000, `spoiler`, `chapter`, `at`, `likes`, `flags` | chi vede il post, senza blocco con l'autore | inserisce chi vede il post; toglie l'autore **o l'autore del post** |
-| `likes` | `uid`, `post` null, `comment` null (uno solo dei due; unico per persona e oggetto), `at` | solo i propri | solo i propri, su ciò che si vede |
-| `messages` | `id`, `sender`, `recipient` (→ `profiles` a cascata), `kind` (`text`, `extension`), `body` 1..2000, `share` <64 null, `at`, `read_at` null | i due | inserisce il mittente (regole sotto); `read_at` solo il destinatario; toglie uno dei due |
-| `reports` | `id`, `reporter` (→ `auth.users`, `SET NULL`), `target` (`user`, `post`, `comment`, `message`), `target_id` null, `target_user`, `reason`, `note` ≤500, `snapshot` ≤2000, `at`; una per persona e oggetto; l'oggetto deve essere visibile a chi segnala e `target_user` il suo autore | **nessuno** dall'app | inserisce chi segnala |
-
-- **Le regole usano funzioni `SECURITY DEFINER`** (`search_path` vuoto, come `kagami_me()`), perché una
-  regola che rilegge la sua stessa tabella ricorre: `kagami_sees(uuid)` (la tabella sopra),
-  `kagami_blocked(uuid, uuid)` (in un verso o nell'altro), `kagami_accepts(uuid)` (se quel destinatario
-  accetta un mio messaggio). Solo `authenticated` le esegue, e rispondono solo di `auth.uid()`.
-- **I contatori li tiene il backend**, con trigger: `likes` e `comments` sui post, `likes` sui commenti,
-  `flags` (persone diverse che hanno segnalato). L'app non ha il permesso di scriverli (permessi per
-  colonna), quindi non si contano mi piace finti. Da `Post.flagged` segnalazioni in su l'app mostra il
-  contenuto coperto, con un tocco per vederlo: non lo toglie, perché cinque account non devono poter
-  cancellare qualcuno.
-- **Un post non si modifica**: si toglie e si riscrive. Un contenuto segnalato non cambia sotto la
-  segnalazione, che comunque ne porta una copia (`snapshot`).
-- **Messaggi.** Si inserisce se nessuno dei due ha bloccato l'altro e: (`text`) il destinatario mi
-  accetta — per il suo `messages`, o perché mi ha già scritto lui; (`extension`) esiste la riga
-  `drive_shares` con `id = share`, `from_uid = recipient` e `to_email = kagami_me()`: chi legge una
-  libreria condivisa può chiedere più tempo a chi gliela condivide qualunque sia il suo `messages`, e non
-  più di una volta al giorno per condivisione (`docs/drive.md`). Il proprietario rinnova dal messaggio
-  (`DriveAccess.renew` sulla riga che `share` indica) o blocca. `messages` entra nel realtime, filtrato
-  per `recipient`.
-- **Limiti di frequenza**: 20 post al giorno, 60 commenti l'ora, 60 messaggi l'ora, 20 segnalazioni al
-  giorno, 500 persone seguite in tutto, e (0008) 30 inviti e 30 condivisioni nuove al giorno per mittente, al più
-  2 righe `readers` per account (un rinnovo, cioè un upsert su un id esistente, non conta). Oltre, la scrittura è rifiutata con lo stesso `42501` di una regola.
-  Stanno in un trigger (`kagami_quota`) e non nelle regole: la sottoquery di una regola non vede le righe
-  che lo stesso `INSERT` ha già scritto, e un inserimento di molte righe in una richiesta passerebbe.
-  `kagami_me()` (0008) dà l'indirizzo solo a un account non anonimo, con email confermata e Google come
-  unico provider: un account con email e password non eredita inviti e condivisioni di un indirizzo.
-- **Una risposta** sta sotto lo stesso post del commento a cui risponde: lo tiene la chiave esterna
-  `(parent, post)`, perché una regola su `comments` non può rileggere `comments` (ricorre).
-- **Bloccare** toglie con un trigger i due legami fra le persone, nello stesso istante.
-- **Classifiche** = letture di `profiles` ordinate: settimana (`week_id = eq.<adesso>`, per
-  `week_chapters`), mese, sempre (colonna generata `total_chapters`), giorni di fila (`streak_current`).
-  Chi non pubblica da una settimana esce da sola dalla classifica della settimana. La RLS le filtra: ognuno
-  vede la classifica di chi può vedere. Indici sulle quattro. Il seguito («solo chi seguo») è la vista
-  `following_posts` (`security_invoker`, su `posts` e `follows`): un filtro `author=in.(…)` con 500 persone
-  non starebbe in un indirizzo.
-- **Le segnalazioni le legge chi gestisce il backend** (`service_role`): l'app non ha un pannello di
-  moderazione. Va scritto in `backend/README.md`.
-
-### Casi che `backend/rls-test.sql` deve provare
-
-Chi non ha un profilo non legge nessuna tabella del social. I tre livelli di `audience`, ognuno nei due
-versi. Un bloccato non vede profilo, post e commenti, non segue, non scrive; il blocco toglie i legami.
-Nessuno scrive a nome di un altro (profilo, post, commento, mi piace, messaggio, segnalazione). I
-contatori non si scrivono a mano. Il padrone del post toglie un commento altrui, un terzo no. Un
-messaggio a chi non lo accetta è rifiutato; la risposta a chi ha scritto passa; la richiesta di proroga
-passa solo con la riga `drive_shares` giusta. `read_at` lo scrive solo il destinatario. Le segnalazioni
-non si rileggono. Uscire cancella tutto il proprio e lascia i blocchi. Una riga fuori forma è respinta.
+**Eccezione a «nessun valore personale nel codice»** (decisione del proprietario, 2026-12-19): la comunità è
+una sola, quella ufficiale del proprietario. L'app parla con lei a un indirizzo e con una chiave anon
+pubblici e fissi nel codice, separati dal backend di account e dati di chi compila (`BACKEND_URL`,
+`BACKEND_ANON_KEY`). Lo schema esiste solo nel backend del proprietario; chi compila Kagami non apre una
+comunità sua. Richiesta a Hestia: `hestia/richieste/2026-12-19-kagami-comunita-ufficiale.md`.
 
 ## Sul telefono
 
@@ -192,5 +142,5 @@ di moderazione nell'app; ripubblicazioni e hashtag.
 Solo i tipi e `buildPublicProfile` (`test/social_profile_test.dart`). Post, commenti e mi piace (F7.8:
 `HestiaPosts`, `MemoryPosts`, `lib/src/ui/social_posts.dart`) sono provati in memoria
 (`test/social_posts_test.dart`); `HestiaPosts` contro un PostgREST vero no. Il soprannome sul commento (F7.11)
-è provato da `backend/rls-test.sql` e in memoria (`test/social_comment_author_test.dart`). Le regole diventano vere con la
-migrazione di F7.2 e i suoi casi in `backend/rls-test.sql`; a schermo e con due account, col collaudo F7.6.
+è provato da `backend/social/rls-test.sql` e in memoria (`test/social_comment_author_test.dart`). Le regole diventano vere con la
+migrazione di F7.2 e i suoi casi in `backend/social/rls-test.sql`; a schermo e con due account, col collaudo F7.6.

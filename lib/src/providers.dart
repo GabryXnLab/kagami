@@ -53,6 +53,7 @@ import 'data/sources/remote_router.dart';
 import 'providers_backup.dart' show backupFolderProvider;
 import 'providers_sources.dart' show downloadOriginProvider, storageSourcesProvider;
 import 'data/catalog_recheck.dart' show catalogRecheckProvider;
+import 'data/error_reports.dart' show ErrorReports;
 import 'data/catalog_sync.dart' show catalogProvider;
 import 'data/user_sites.dart' show engineForSite, noServerSites, serverCatalogOlder, serverSitesProvider;
 import 'data/statistics.dart';
@@ -2233,6 +2234,9 @@ class ArchiveController extends Notifier<ArchiveView> {
     // Una serie finita cambia la libreria: la si rilegge, da Drive compresa.
     final latest = view.history.firstOrNull;
     final marker = latest == null ? '' : '${latest.finishedAt}';
+    for (final outcome in view.history.where((outcome) => !outcome.ok && outcome.finishedAt.isAfter(ErrorReports.instance.started))) {
+      ErrorReports.instance.jobFailed(outcome);
+    }
     if (_lastOutcome != null && marker != _lastOutcome) {
       ref.read(driveRepositoryProvider)?.refresh();
       ref.invalidate(libraryCatalogProvider);

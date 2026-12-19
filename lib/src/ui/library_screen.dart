@@ -15,6 +15,7 @@ import '../l10n.dart';
 import '../providers.dart';
 import 'app_shell.dart';
 import 'collections_screen.dart';
+import 'series_preview.dart';
 import 'series_screen.dart';
 import 'setup_screen.dart';
 import 'theme.dart';
@@ -65,7 +66,7 @@ Route<void> seriesRoute(String seriesKey) => PageRouteBuilder<void>(
 ///
 /// Con [selectable] il tocco lungo apre la selezione multipla e il tocco
 /// singolo la estende: è il gesto con cui si mette a posto mezza libreria
-/// senza aprire mezza libreria.
+/// senza aprire mezza libreria. Senza, il tocco lungo apre l'anteprima.
 class SeriesGrid extends ConsumerWidget {
   const SeriesGrid({
     required this.series,
@@ -95,11 +96,13 @@ class SeriesGrid extends ConsumerWidget {
       }
     }
 
+    // Dove la selezione multipla c'è, la pressione lunga resta sua; altrove
+    // (una raccolta) apre l'anteprima, che ha anche «aggiungi a raccolta».
     void handleLongPress(String key) {
       if (selectable) {
         ref.read(selectionProvider.notifier).toggle(key);
       } else {
-        showCollectionSheet(context, [key]);
+        showSeriesPreview(context, key);
       }
     }
 

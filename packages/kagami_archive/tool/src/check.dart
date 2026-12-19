@@ -14,23 +14,24 @@ import 'har.dart' show HarError;
 import 'theme.dart';
 
 class CheckOptions {
-  CheckOptions({required this.definition, this.replay, this.live = false, this.record, this.query, this.url, this.themes, this.asJson = false});
+  CheckOptions({required this.definition, this.replay, this.live = false, this.record, this.query, this.url, this.chapter, this.themes, this.asJson = false});
 
   final String definition;
   final String? replay;
   final bool live;
   final String? record;
   final String? query;
+  final String? chapter;
   final String? url;
   final String? themes;
   final bool asJson;
 }
 
 const String checkUsage =
-    'Uso: site.dart check <def.json> (--replay <cassetta> | --live [--record <cartella>]) [--query q | --url u] [--themes dir] [--json]';
+    'Uso: site.dart check <def.json> (--replay <cassetta> | --live [--record <cartella>]) [--query q | --url u] [--chapter id] [--themes dir] [--json]';
 
 CheckOptions parseCheck(List<String> args) {
-  String? definition, replay, record, query, url, themes;
+  String? definition, replay, record, query, url, chapter, themes;
   var live = false, asJson = false;
   String value(int i) => i + 1 < args.length ? args[i + 1] : throw HarError('Manca il valore di ${args[i]}.');
   for (var i = 0; i < args.length; i++) {
@@ -47,6 +48,8 @@ CheckOptions parseCheck(List<String> args) {
         query = value(i++);
       case '--url':
         url = value(i++);
+      case '--chapter':
+        chapter = value(i++);
       case '--themes':
         themes = value(i++);
       default:
@@ -58,7 +61,7 @@ CheckOptions parseCheck(List<String> args) {
   if (live == (replay != null)) throw const HarError('Serve una sola fra --replay e --live.');
   if (record != null && !live) throw const HarError('--record vale solo con --live.');
   if (query != null && url != null) throw const HarError('--query e --url sono alternative.');
-  return CheckOptions(definition: definition, replay: replay, live: live, record: record, query: query, url: url, themes: themes, asJson: asJson);
+  return CheckOptions(definition: definition, replay: replay, live: live, record: record, query: query, url: url, chapter: chapter, themes: themes, asJson: asJson);
 }
 
 Map<String, Object?> _faultJson(SiteFault f) => {'phase': f.phase, 'field': f.field, 'detail': f.detail};
@@ -106,6 +109,7 @@ Future<int> runCheck(CheckOptions o, StringSink out) async {
   String? seriesUrl = url;
   Series? series;
   String? firstPage;
+  int? pageCount;
   var phase = 'search';
   try {
     if (query != null) {
@@ -119,9 +123,13 @@ Future<int> runCheck(CheckOptions o, StringSink out) async {
     result['series'] = {'id': read.id, 'title': read.title, 'chapters': read.chapters.length};
     if (read.chapters.isEmpty) throw const ProviderChanged('La serie non ha capitoli.');
     phase = 'pages';
-    final content = await trace.run(() => provider.fetchPages(read.chapters.first, http));
+    final wanted = o.chapter ?? expect?.chapter;
+    final chapter = wanted == null ? read.chapters.first : read.chapters.where((c) => c.id == wanted).firstOrNull;
+    if (chapter == null) throw ProviderChanged('La serie non ha il capitolo $wanted.');
+    final content = await trace.run(() => provider.fetchPages(chapter, http));
+    pageCount = content.pages.length;
     firstPage = content.pages.isEmpty ? null : content.pages.first.url;
-    result['pages'] = {'count': content.pages.length, 'first': firstPage};
+    result['pages'] = {'chapter': chapter.id, 'count': content.pages.length, 'first': firstPage};
     if (content.pages.isEmpty) throw const ProviderChanged('Il capitolo non ha tavole.');
   } on CassetteMiss catch (miss) {
     live?.close();
@@ -144,6 +152,7 @@ Future<int> runCheck(CheckOptions o, StringSink out) async {
     final n = series?.chapters.length ?? 0;
     if (expect.minChapters != null && n < expect.minChapters!) diffs.add('minChapters: attesi almeno ${expect.minChapters}, trovati $n');
     if (expect.firstPage != null && expect.firstPage != firstPage) diffs.add('firstPage: atteso "${expect.firstPage}", trovato "$firstPage"');
+    if (expect.pages != null && expect.pages != pageCount) diffs.add('pages: attese ${expect.pages} tavole, trovate $pageCount');
   }
   result['expect'] = diffs;
 
@@ -157,6 +166,8 @@ Future<int> runCheck(CheckOptions o, StringSink out) async {
       title: series?.title,
       minChapters: series?.chapters.length,
       firstPage: firstPage,
+      chapter: o.chapter,
+      pages: o.chapter == null ? null : pageCount,
     ).save(dir);
     result['recorded'] = dir.path;
   }

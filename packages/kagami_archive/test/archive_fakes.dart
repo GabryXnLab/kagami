@@ -111,13 +111,6 @@ class FakeMangaK implements ProviderHttp {
 
   @override
   Future<Map<String, Object?>> json(String url) async {
-    // Le tavole di un capitolo dall'API, la riserva di `catalog/sites/mangak.json`:
-    // la forma vista con Reverse API Engineering, solo gli indirizzi in ordine.
-    for (final MapEntry(key: number, value: pages) in urls.entries) {
-      if (url == 'https://api.mangak.io/titles/S1/chapters/C$number/images') {
-        return {'success': true, 'data': {'images': pages}};
-      }
-    }
     _check(url, 'https://api.mangak.io/titles/S1/chapters?cv=123');
     return {'success': true, 'data': {'chapters': chapterItems}};
   }

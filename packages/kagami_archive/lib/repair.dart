@@ -13,13 +13,13 @@ import 'package:collection/collection.dart';
 import 'package:path/path.dart' as p;
 
 import 'archiver.dart';
+import 'audit.dart';
 import 'drive.dart';
 import 'health.dart';
 import 'http.dart';
 import 'image_tools.dart';
 import 'indexes.dart';
 import 'jobs.dart';
-import 'manual.dart';
 import 'model.dart';
 import 'names.dart';
 import 'providers.dart';
@@ -80,6 +80,10 @@ class RepairOutcome {
   /// Capitoli archiviati a metà, da rimettere in coda (id di adesso).
   final List<String> incomplete = [];
 
+  /// Capitoli interi con meno tavole del sito, se la riparazione le ha
+  /// contate (`pages`): i loro id sono anche in [incomplete].
+  List<ShortChapter>? short;
+
   /// Ciò che non è riuscito senza fermare la serie (la copertina).
   final List<String> problems = [];
 
@@ -115,6 +119,7 @@ class RepairOutcome {
         if (unlisted.isNotEmpty) 'unlisted': unlisted,
         if (renamed.isNotEmpty) 'renamed': renamed,
         if (incomplete.isNotEmpty) 'incomplete': incomplete,
+        if (short case final short?) 'short': [for (final chapter in short) chapter.toJson()],
         if (problems.isNotEmpty) 'problems': problems,
         'error': ?error,
         if (written) 'written': true,
@@ -130,7 +135,9 @@ const _equality = DeepCollectionEquality();
 ///
 /// Un errore di lettura — sito, Drive, `series.json` che manca — esce come
 /// eccezione prima di qualunque scrittura sulla serie; a [repairLibrary]
-/// tocca non lasciare che fermi le altre.
+/// tocca non lasciare che fermi le altre. Con [pages] chiede al sito anche
+/// le tavole di ogni capitolo intero ([shortChapters]): i monchi vanno in
+/// [RepairOutcome.short] e in coda con quelli a metà.
 Future<({RepairOutcome outcome, Series series})> repairSeries({
   required ArchiveStore store,
   required Map<String, Object?> row,
@@ -140,6 +147,7 @@ Future<({RepairOutcome outcome, Series series})> repairSeries({
   ImageTools images = const NoImageTools(),
   PageBrowser? browser,
   Duration delay = const Duration(milliseconds: 200),
+  bool pages = false,
 }) async {
   final source = row['source'] as String;
   final (:series, page: _) = await readSeries(provider, source, http, browser: browser);
@@ -246,6 +254,12 @@ Future<({RepairOutcome outcome, Series series})> repairSeries({
     for (final MapEntry(key: id, value: stored) in now.entries)
       if (byId.containsKey(id) && (!stored.complete || stored.pages.isEmpty)) id,
   ]);
+  if (pages) {
+    final checked = await shortChapters(provider: provider, http: http, series: series, archived: now, delay: delay);
+    outcome.short = checked.short;
+    outcome.incomplete.addAll([for (final chapter in checked.short) chapter.id]);
+    outcome.problems.addAll(checked.problems);
+  }
   final built = buildSeriesIndex(manifest, now);
   if (built == null) return (outcome: outcome, series: series);
   final indexChanged = !_equality.equals(built.index, await store.readJson(p.posix.join(folder, seriesIndexName))) ||
@@ -330,7 +344,8 @@ Future<List<Map<String, Object?>>> libraryRows(ArchiveStore store) async {
 /// serie non ferma le altre; solo la rete che manca ferma tutto. Un sito che
 /// risponde si segna sano in [health]. La serie seguita in [tracking] prende
 /// la chiave adottata e perde il suo problema; i capitoli a metà vanno in
-/// coda in [files], verso [target], se ci sono tutti e due.
+/// coda in [files], verso [target], se ci sono tutti e due; con [pages]
+/// anche i capitoli monchi ([repairSeries]).
 Future<List<RepairOutcome>> repairLibrary({
   required ArchiveStore store,
   required ProviderHttp Function(Provider provider) httpFor,
@@ -348,6 +363,7 @@ Future<List<RepairOutcome>> repairLibrary({
   Future<void> Function(RepairOutcome outcome)? onOutcome,
   Duration delay = const Duration(milliseconds: 200),
   Duration pause = const Duration(seconds: 1),
+  bool pages = false,
 }) async {
   final outcomes = <RepairOutcome>[];
   // Ogni esito esce appena c'è: se la rete cade a metà, quelli già fatti
@@ -357,23 +373,7 @@ Future<List<RepairOutcome>> repairLibrary({
     await onOutcome?.call(outcome);
   }
   final watch = health == null ? null : SiteWatch(health);
-  final todo = <({Map<String, Object?> row, String key, Provider provider})>[];
-  for (final row in await libraryRows(store)) {
-    final key = row['key'];
-    final url = row['source'];
-    if (key is! String || row['path'] is! String || url is! String) continue;
-    if (row['provider'] == manualProvider) continue;
-    if (only != null && !only.contains(key)) continue;
-    final Provider provider;
-    try {
-      provider = selectProvider(url);
-    } on ProviderError {
-      continue;
-    }
-    if (site != null && provider.id != site) continue;
-    if (provider.needsBrowser && browser == null) continue;
-    todo.add((row: row, key: key, provider: provider));
-  }
+  final todo = await rowsToRead(store, only: only, site: site, browser: browser);
   try {
     for (final (index, (:row, :key, :provider)) in todo.indexed) {
       if (cancelled?.call() ?? false) break;
@@ -389,6 +389,7 @@ Future<List<RepairOutcome>> repairLibrary({
           images: images,
           browser: browser,
           delay: delay,
+          pages: pages,
         );
         await watch?.succeeded(provider.id);
         await tracking?.adopt(key, series, outcome.renamed);

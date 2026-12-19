@@ -373,8 +373,15 @@ class Page {
 }
 
 class ChapterContent {
-  const ChapterContent(this.pages, this.metadata);
+  const ChapterContent(this.pages, this.metadata, {this.reserve});
 
   final List<Page> pages;
   final Map<String, Object?> metadata;
+
+  /// L'alternativa del blocco `chapter` che ha dato le tavole quando è una
+  /// riserva (`fallback`, contata da 2 come in [SiteTrace]); `null` se è la
+  /// via principale. Una riserva può dare un'anteprima (MangaK, dicembre
+  /// 2026: 3 tavole su 13) e il motore non ha un conteggio con cui
+  /// accorgersene, quindi l'archiviatore non la scrive come capitolo.
+  final int? reserve;
 }

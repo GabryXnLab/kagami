@@ -79,20 +79,41 @@ void main() {
   });
 
   group('Lo schema nel repo', () {
-    final migrations = Directory('backend/migrations')
-        .listSync()
-        .whereType<File>()
-        .where((file) => file.path.endsWith('.sql'))
-        .toList()
-      ..sort((a, b) => a.path.compareTo(b.path));
+    List<File> sqlIn(String dir) => !Directory(dir).existsSync()
+        ? <File>[]
+        : (Directory(dir)
+            .listSync()
+            .whereType<File>()
+            .where((file) => file.path.endsWith('.sql'))
+            .toList()
+          ..sort((a, b) => a.path.compareTo(b.path)));
+    String nameOf(File file) => file.uri.pathSegments.last;
+    final migrations = sqlIn('backend/migrations');
+    // La comunità ufficiale ha le sue migrazioni, numerate insieme a quelle pubbliche; nel repo
+    // pubblico la cartella non c'è e la numerazione ha dei salti (docs/social.md).
+    final social = sqlIn('backend/social/migrations');
 
     test('le migrazioni sono numerate di seguito, da 0001', () {
-      final names = [
-        for (final file in migrations) file.uri.pathSegments.last,
-      ];
-      expect(names, isNotEmpty);
-      for (var i = 0; i < names.length; i++) {
-        expect(names[i], startsWith('${'${i + 1}'.padLeft(4, '0')}_'));
+      expect(migrations, isNotEmpty);
+      for (final files in [migrations, social]) {
+        final numbers = [for (final file in files) nameOf(file).substring(0, 5)];
+        expect(numbers.toSet(), hasLength(numbers.length));
+      }
+      final numbers = {
+        for (final file in [...migrations, ...social]) nameOf(file).substring(0, 4),
+      }.toList()
+        ..sort();
+      expect(numbers.first, '0001');
+      for (var i = 0; i < numbers.length; i++) {
+        final n = int.parse(numbers[i]);
+        if (social.isNotEmpty) {
+          expect(n, i + 1, reason: numbers[i]);
+        } else if (i > 0) {
+          expect(n, greaterThan(int.parse(numbers[i - 1])));
+        }
+      }
+      for (final file in [...migrations, ...social]) {
+        expect(nameOf(file), matches(RegExp(r'^\d{4}_')));
       }
     });
 
@@ -101,6 +122,19 @@ void main() {
       final body = [
         for (final file in migrations) file.readAsStringSync(),
       ].join('\n');
+      expect(schema, endsWith('\n\n$body'));
+    });
+
+    test('lo schema della comunità è tutte le migrazioni, per numero', () {
+      if (social.isEmpty) return;
+      final all = [...migrations, ...social]
+        ..sort((a, b) {
+          final byNumber = nameOf(a).substring(0, 4).compareTo(nameOf(b).substring(0, 4));
+          if (byNumber != 0) return byNumber;
+          return social.contains(a) ? 1 : -1;
+        });
+      final schema = File('backend/social/schema.sql').readAsStringSync();
+      final body = [for (final file in all) file.readAsStringSync()].join('\n');
       expect(schema, endsWith('\n\n$body'));
     });
   });

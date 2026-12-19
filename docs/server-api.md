@@ -223,11 +223,34 @@ Ogni errore ha lo stesso corpo, con un `code` stabile per il programma e un
 {"service": "kagami-server", "api": 2, "id": "3f2a…(32 cifre esadecimali)", "features": ["tickets"]}
 ```
 
-È l'unica risposta senza token: dice che lì c'è un Kagami Server, quale API
+È una delle due risposte senza token (l'altra è `GET /v2/health`): dice che lì c'è un Kagami Server, quale API
 parla e chi è (`id`, vedi «Biglietto»). `features` qui elenca solo `tickets`,
 quando il server li accetta; un server di prima non ha né `id` né `features`.
 La usano l'app, per dire «indirizzo giusto, server da aggiornare» e per
 sapere per chi chiedere il biglietto, e il controllo di salute di Docker.
+
+### `GET /v2/health` — senza token, per chi sorveglia il server
+
+```json
+{"service": "kagami-server", "version": "0.2.0", "ok": true, "accounts": 2,
+ "check": {"lastOk": "2026-12-19T04:00:12Z", "stale": false, "never": 0},
+ "jobs": {"failed24h": 1, "ok24h": 14},
+ "short": {"audit": 3, "auditAt": "2026-12-18T21:10:00Z", "sample": 0, "sampleAt": "2026-12-19T04:02:40Z"}}
+```
+
+Per un sorvegliante (Iris, un `HEALTHCHECK`, un cron): somme su tutti gli
+account, **senza email, chiavi, titoli né segreti**. `check.lastOk` è il
+controllo giornaliero riuscito più vecchio fra quelli degli account che lo
+hanno acceso (il più indietro), `stale` se è più vecchio di 26 ore, `never`
+quanti account accesi non ne hanno ancora finito uno (di solito: Drive non
+collegato). `jobs` conta gli esiti in `history` delle ultime 24 ore
+(riparazioni comprese). `short` sono i capitoli monchi: `audit` dell'ultimo
+`kagami-server audit` (somma sugli account, `auditAt` il più recente),
+`sample` dell'ultimo campione del controllo giornaliero. Un valore che non
+c'è ancora manca (`null`). `ok` è `false` solo con `stale`: i lavori non
+riusciti e i monchi li valuta chi sorveglia. Senza configurazione:
+`{"service": "kagami-server", "ok": true, "accounts": 0}`. Lo stesso oggetto
+lo stampa `kagami-server health`, che esce con 1 se `ok` è `false`.
 
 ### `GET /v2/server`
 
@@ -625,7 +648,9 @@ altri esiti):
 Campi di `repair`: `key`, `title`, `adoptedFrom`, `titleChanged`,
 `coverChanged`, `seriesChanged`, `added`, `unlisted` (archiviati che il sito
 non elenca più: restano), `renamed` (id vecchio → nuovo), `incomplete`
-(rimessi in coda), `problems`, `error`, `written`. `ok` è `false` se c'è
+(rimessi in coda), `short` (capitoli monchi: `{"id", "title", "stored", "site"}`, tavole
+su Drive e tavole del sito; solo nella riparazione che conta, `kagami-server audit --repair`,
+e i loro id sono anche in `incomplete`), `problems`, `error`, `written`. `ok` è `false` se c'è
 `error`. Una serie senza cambiamenti lascia un esito senza `written`.
 
 ### `POST /v2/providers` → `200` — rilegge i siti degli utenti

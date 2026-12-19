@@ -1430,5 +1430,17 @@
   "sitesCatalogUse": "Use the catalog",
   "sitesCatalogOff": "Off: only built-in sites and yours apply, and the app makes no network requests for it.",
   "sitesCatalogIssue": "Edition {serial} of {date}",
-  "sitesCatalogChecked": "Last checked: {when}"
+  "sitesCatalogChecked": "Last checked: {when}",
+  "networkStillOffline": "Still no connection. It will retry on its own as soon as the network is back.",
+  "seriesChapterCachedOffline": "In cache: opens without a connection",
+  "settingsStreamCacheTitle": "Cache for reading from sites",
+  "settingsStreamCacheNote": "Pages read from the site are kept up to {limit}; then the chapter opened longest ago is dropped",
+  "settingsStreamPrefetchTitle": "Prefetch on mobile data too",
+  "settingsStreamPrefetchNote": "For now the app can't tell Wi-Fi from mobile data and always prefetches the next chapter: this switch will take effect once it can",
+  "previewOpenSeries": "Open series",
+  "previewProgress": "{read} of {total} chapters read",
+  "previewNewChapters": "{count, plural, =1{1 new chapter} other{{count} new chapters}}",
+  "previewDownloadNext": "Download the next one",
+  "previewLatestChapter": "Latest: ch. {number}",
+  "previewResume": "Resume · {chapter}"
 }

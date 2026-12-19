@@ -1430,5 +1430,17 @@
   "sitesCatalogUse": "Usar el catálogo",
   "sitesCatalogOff": "Desactivado: solo valen los sitios incluidos y los tuyos, y la app no hace peticiones de red para esto.",
   "sitesCatalogIssue": "Edición {serial} del {date}",
-  "sitesCatalogChecked": "Última comprobación: {when}"
+  "sitesCatalogChecked": "Última comprobación: {when}",
+  "networkStillOffline": "Sigue sin conexión. Se reintentará solo en cuanto vuelva la red.",
+  "seriesChapterCachedOffline": "En caché: se abre sin conexión",
+  "settingsStreamCacheTitle": "Caché de la lectura desde sitios",
+  "settingsStreamCacheNote": "Las páginas leídas del sitio se guardan hasta {limit}; después se borra el capítulo abierto hace más tiempo",
+  "settingsStreamPrefetchTitle": "Precargar también con datos móviles",
+  "settingsStreamPrefetchNote": "Por ahora la app no distingue Wi-Fi de datos móviles y siempre precarga el capítulo siguiente: este interruptor tendrá efecto cuando pueda distinguirlos",
+  "previewOpenSeries": "Abrir la ficha",
+  "previewProgress": "{read} de {total} capítulos leídos",
+  "previewNewChapters": "{count, plural, =1{1 capítulo nuevo} other{{count} capítulos nuevos}}",
+  "previewDownloadNext": "Descargar el siguiente",
+  "previewLatestChapter": "Último: cap. {number}",
+  "previewResume": "Continuar · {chapter}"
 }

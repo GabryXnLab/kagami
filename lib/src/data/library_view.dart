@@ -31,6 +31,7 @@ class SeriesSignals {
     required this.readCount,
     required this.unreadCount,
     this.seenChapters,
+    this.unreadGap = false,
   });
 
   /// [chapters] è l'indice della serie, quando lo si ha: senza, i letti si
@@ -47,9 +48,13 @@ class SeriesSignals {
     if (chapters != null) {
       var known = 0;
       var unread = 0;
-      for (final chapter in chapters) {
+      var gap = false;
+      final ordered = chapters.toList()
+        ..sort((a, b) => a.order.compareTo(b.order));
+      for (final chapter in ordered) {
         if (read.contains(chapter.id)) {
           known++;
+          if (unread > 0) gap = true;
         } else if (chapter.isReadable) {
           unread++;
         }
@@ -60,6 +65,7 @@ class SeriesSignals {
         readCount: known,
         unreadCount: unread,
         seenChapters: seenChapters,
+        unreadGap: gap,
       );
     }
     final archived = entry.archivedChapterCount;
@@ -86,6 +92,11 @@ class SeriesSignals {
   /// stata vista una prima volta, o se il riferimento è stato preso sull'altra
   /// base: senza riferimento non c'è niente di nuovo.
   final int? seenChapters;
+
+  /// Un capitolo non letto ne precede uno letto: i non letti non stanno tutti
+  /// in coda. Lo si sa solo con l'indice ([SeriesSignals.of] con `chapters`);
+  /// senza, si suppone che si legga in ordine.
+  final bool unreadGap;
 
   /// Serve l'indice per contare [readCount] e [unreadCount]: l'archivio
   /// conosce capitoli che non ha, e qualcuno di quelli è già letto.
@@ -181,8 +192,9 @@ class SeriesSignals {
 }
 
 /// Quante serie mostrano gli «Aggiornamenti» della home prima di «Altro», e
-/// quanti capitoli in attesa al massimo può avere una serie per entrarci: chi
-/// è al capitolo 10 di 100 ha una serie da leggere, non un aggiornamento.
+/// quanti capitoli in attesa al massimo può avere una serie per entrarci (5 di
+/// partenza): chi è al capitolo 10 di 100 ha una serie da leggere, non un
+/// aggiornamento.
 class HomeUpdatesSettings {
   const HomeUpdatesSettings({
     this.shown = defaultShown,
@@ -202,7 +214,7 @@ class HomeUpdatesSettings {
       );
 
   static const int defaultShown = 5;
-  static const int defaultMaxPending = 10;
+  static const int defaultMaxPending = 5;
 
   final int shown;
   final int maxPending;
@@ -227,15 +239,21 @@ class HomeUpdatesSettings {
 
 /// Le serie degli «Aggiornamenti», le più fresche prima: tutte, il taglio a
 /// [HomeUpdatesSettings.shown] lo fa la home.
+///
+/// Ci entra una serie con un arrivo recente — quello di «Novità»
+/// ([SeriesSignals.isNew]: capitoli arrivati dopo l'ultima apertura della
+/// scheda, perché MALF li conta e non li data) — i cui non letti sono al più
+/// [HomeUpdatesSettings.maxPending] e stanno tutti in coda, senza buchi.
 List<SeriesSignals> homeUpdates(
   Iterable<SeriesSignals> all,
   HomeUpdatesSettings settings,
 ) =>
     all.where((signals) {
       final pending = signals.pendingChapters;
-      return pending > 0 &&
-          pending <= settings.maxPending &&
-          (signals.isCard || signals.entry.latestChapterArchivedAt != null);
+      return signals.isNew &&
+          !signals.unreadGap &&
+          pending > 0 &&
+          pending <= settings.maxPending;
     }).toList()
       ..sort((a, b) => b.freshness.compareTo(a.freshness));
 

@@ -293,6 +293,20 @@ void main() {
       expect(m.out, contains('minChapters'));
     });
 
+    // Una riserva che dà un'anteprima (MangaK, dicembre 2026: 3 tavole su 13)
+    // non deve passare per il capitolo intero.
+    test('replay: tavole esatte del capitolo scelto', () async {
+      final ok = await _run(['check', defFile(), '--replay', record(expect: expectJson()..['chapter'] = '1'..['pages'] = 1), '--json']);
+      expect(ok.code, 0, reason: ok.out + ok.err);
+      expect((jsonDecode(ok.out) as Map)['pages'], containsPair('chapter', '1'));
+      final short = await _run(['check', defFile(), '--replay', record(expect: expectJson()..['chapter'] = '1'..['pages'] = 13)]);
+      expect(short.code, 1);
+      expect(short.out, contains('DIFFERENZA pages: attese 13 tavole, trovate 1'));
+      final missing = await _run(['check', defFile(), '--replay', record(expect: expectJson()..['chapter'] = '9')]);
+      expect(missing.code, 1);
+      expect(missing.out, contains('non ha il capitolo 9'));
+    });
+
     test('replay: richiesta fuori cassetta -> errore leggibile', () async {
       final r = await _run(['check', defFile(), '--replay', record(withChapter: false)]);
       expect(r.code, 1);

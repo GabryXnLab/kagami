@@ -5909,4 +5909,60 @@ class AppLocalizationsAr extends AppLocalizations {
   String sitesCatalogChecked(String when) {
     return 'آخر فحص: $when';
   }
+
+  @override
+  String get networkStillOffline =>
+      'لا يوجد اتصال بعد. ستُعاد المحاولة تلقائيًا فور عودة الشبكة.';
+
+  @override
+  String get seriesChapterCachedOffline =>
+      'في الذاكرة المؤقتة: يُفتح دون اتصال';
+
+  @override
+  String get settingsStreamCacheTitle => 'ذاكرة القراءة من المواقع';
+
+  @override
+  String settingsStreamCacheNote(String limit) {
+    return 'تُحفظ اللوحات المقروءة من الموقع حتى $limit، ثم يُحذف الفصل الأقدم فتحًا';
+  }
+
+  @override
+  String get settingsStreamPrefetchTitle =>
+      'التحميل المسبق ببيانات الجوال أيضًا';
+
+  @override
+  String get settingsStreamPrefetchNote =>
+      'لا يميّز التطبيق حاليًا بين Wi-Fi وبيانات الجوال ويحمّل الفصل التالي مسبقًا دائمًا؛ سيعمل هذا المفتاح عندما يصبح التمييز ممكنًا';
+
+  @override
+  String get previewOpenSeries => 'فتح البطاقة';
+
+  @override
+  String previewProgress(int read, int total) {
+    return 'قُرئ $read من $total فصلًا';
+  }
+
+  @override
+  String previewNewChapters(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count فصول جديدة',
+      one: 'فصل جديد واحد',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get previewDownloadNext => 'تنزيل الفصل التالي';
+
+  @override
+  String previewLatestChapter(String number) {
+    return 'الأحدث: الفصل $number';
+  }
+
+  @override
+  String previewResume(String chapter) {
+    return 'متابعة · $chapter';
+  }
 }

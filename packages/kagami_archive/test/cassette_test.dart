@@ -105,11 +105,12 @@ void main() {
   test('expect.json va e torna', () {
     const expectation = CassetteExpect(
       query: 'solo leveling', url: 'https://x.io/s', seriesId: '123', title: 'Solo', minChapters: 200, firstPage: 'https://x.io/1.webp',
+      chapter: 'c1', pages: 13,
     );
     expectation.save(dir);
     final back = CassetteExpect.load(dir);
-    expect((back.query, back.url, back.seriesId, back.title, back.minChapters, back.firstPage),
-        ('solo leveling', 'https://x.io/s', '123', 'Solo', 200, 'https://x.io/1.webp'));
+    expect((back.query, back.url, back.seriesId, back.title, back.minChapters, back.firstPage, back.chapter, back.pages),
+        ('solo leveling', 'https://x.io/s', '123', 'Solo', 200, 'https://x.io/1.webp', 'c1', 13));
   });
 
   test('mangak del catalogo gira su una cassetta registrata dai finti', () async {

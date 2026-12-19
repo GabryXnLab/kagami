@@ -216,12 +216,69 @@ docker exec kagami-server kagami-server users      # account ammessi e chi ha co
 docker exec kagami-server kagami-server status     # per ogni account: lavoro, coda, esiti
 docker exec kagami-server kagami-server repair --user <email> [--site <id> | --keys k1,k2]
                                                    # mette in attesa la riparazione della libreria (repair.json)
+docker exec kagami-server kagami-server audit --user <email> [--site <id> | --keys k1,k2] [--repair]
+                                                   # conta i capitoli monchi (sotto); --repair li rimette in coda
+docker exec kagami-server kagami-server audit --user <email> --last
+                                                   # l'esito dell'ultimo audit (audit.json)
+docker exec kagami-server kagami-server health     # salute in JSON, senza email (GET /v2/health); 1 se il controllo è fermo
 docker logs kagami-updater                         # controlli e aggiornamenti
 ```
+
+### Capitoli monchi: `audit`
+
+Un capitolo è **monco** se il suo `chapter.json` è intero (`complete: true`)
+ma ha meno tavole di quelle che il sito elenca adesso: è successo con le
+anteprime che una strada di riserva del sito dava per capitoli interi
+(MangaK, dicembre 2026: 3 tavole su 13). La riparazione normale non li vede,
+perché per lei un capitolo intero è finito, e il giro li riscarica solo se un
+lavoro li chiede. `audit` li conta: per ogni serie (tutte, un sito, alcune
+chiavi) rilegge la serie dal sito e, per ogni capitolo intero, le sue tavole
+(una richiesta per capitolo, al passo dell'archiviatore). Come `repair`, il
+comando lascia la richiesta in `repair.json` e la esegue il `serve` acceso,
+entro un minuto. L'esito va nel log, con la riga `Capitoli monchi: N`, e in
+`audit.json` nella cartella dell'account (serie per serie: capitolo, tavole
+su Drive, tavole del sito); `--last` lo stampa. Senza `--repair` non scrive
+niente su Drive. Con `--repair` è una riparazione (come `repair`) che conta
+anche i monchi e li rimette in coda come lavori `automatic`: il giro li
+riscarica perché le tavole del sito non sono più quelle del `chapter.json`.
+La riga stampata è il conto prima della riparazione; il conto dopo è un altro
+`audit`, a coda vuota. Una richiesta `audit` sommata a una `repair` diversa
+diventa una riparazione che conta.
 
 Spegnendolo, i lavori in corso si fermano e restano in coda; alla
 riaccensione ripartono da dove erano, senza riscaricare ciò che è già su
 Drive.
+
+## Gli errori su un servizio compatibile Sentry
+
+Facoltativo. Con `-e KAGAMI_SENTRY_DSN=https://<chiave>@<host>/<progetto>`
+nel comando (il DSN di un progetto Sentry, o di un servizio compatibile come
+Rustrak/Argos) il server manda da sé ciò che altrimenti si vedrebbe solo nei
+log o nell'app; senza la variabile non manda niente a nessuno. Dentro un
+contenitore il DSN deve indicare un indirizzo che il contenitore raggiunge
+(non `127.0.0.1` dell'host). L'aggiornatore lo conserva quando ricrea il
+server.
+
+| Cosa | Impronta (`fingerprint`) |
+|---|---|
+| un lavoro di archivio non riuscito, anche solo per alcuni capitoli (sito, serie, messaggio; il guasto `SiteFault` se il sito è cambiato) | `job`, sito, fase, campo |
+| un sito cambiato durante un lavoro (`ProviderChanged`) | dentro quella del lavoro: fase e campo del guasto |
+| un guasto del codice durante un lavoro, con lo stack | `crash`, tipo dell'errore |
+| una riparazione della libreria con errori | `repair`, sito |
+| capitoli monchi trovati dal campione del controllo giornaliero, o tavole rifiutate perché da una riserva del sito (`ProviderChanged` con campo `chapter#n`) | `chapter`, sito, fase |
+| serie ferme alla verifica anti-bot da più di 2 giorni | `gated`, sito |
+| controllo giornaliero non riuscito: errore inatteso, o rete/Drive assenti e ultimo controllo riuscito più vecchio di 26 ore; serie che il controllo non ha potuto leggere | `check`, motivo |
+| `probe`: sito `changed` o degradato | `probe`, sito, stato, fase, campo |
+
+L'impronta raggruppa: cento capitoli dello stesso sito rotto sono una issue,
+non cento. In più lo stesso server non rimanda la stessa impronta prima di
+un'ora. Negli eventi non entrano email, token, cookie né indirizzi con
+parametri: il server toglie dai messaggi ciò che ne ha la forma, e degli
+account non dice nemmeno quale.
+
+Prova: `docker exec kagami-server kagami-server sentry-test` manda un evento
+finto e stampa la risposta del servizio (esce con 1 senza DSN o se il
+servizio rifiuta).
 
 ## La sentinella dei siti
 
@@ -338,6 +395,16 @@ nel comando per la tua) e su cosa.
   toccato «Smetti di seguire». Se nell'app si è scelto che controlli il
   server, il telefono non controlla niente; se si è scelto il telefono, il
   controllo del server si spegne.
+
+Dopo ogni controllo riuscito un **campione a rotazione** delle serie in
+corso (3 per giro, prima quelle mai controllate, poi le più vecchie) passa
+dall'`audit` in sola lettura: se un capitolo intero ha meno tavole del sito
+è un evento `chapter` (sopra), e la riparazione si chiede con
+`audit --repair`. Costa una lettura della serie più una richiesta per
+capitolo intero: il log lo dice («Integrità: S serie, R richieste, M capitoli
+monchi») e `integrity.json` nella cartella dell'account ricorda quando è
+passata ogni serie e il costo dell'ultimo giro. Rete o Drive che mancano
+saltano il campione, non il controllo.
 
 `check.minutes` in `config.json` nel volume è l'ora di partenza per gli
 account che non l'hanno ancora scelta (`null`: spento di partenza).

@@ -37,6 +37,7 @@ import 'package:flutter/services.dart';
 import 'drive.dart' show OversizedFile, maxPageBytes;
 import 'library.dart';
 import 'reader_probe.dart';
+import 'site_stream.dart' show isSiteAddress, siteFileOf;
 
 /// Il canale del decodificatore nativo. Il nome sta anche nel Kotlin di
 /// `android/app/src/main/kotlin/dev/local/kagami/PageDecoder.kt`.
@@ -127,8 +128,8 @@ class PageDecoder {
   /// tavola più stretta resta com'è — ingrandirla per riempire lo schermo
   /// vorrebbe dire quadruplicare la memoria per non aggiungere un dettaglio.
   ///
-  /// [address] può essere una tavola di Drive: la si porta sul telefono
-  /// prima, e da lì in poi è un file come gli altri.
+  /// [address] può essere una tavola di Drive o di un sito (`site:`): la si
+  /// porta sul telefono prima, e da lì in poi è un file come gli altri.
   Future<DecodedBand> decode(
     String address, {
     int top = 0,
@@ -147,7 +148,7 @@ class PageDecoder {
   /// Il file della tavola, se non supera [maxPageBytes]: vale anche per le
   /// tavole di una cartella del telefono, che nessuna cache ha filtrato.
   Future<String> _checkedFile(String address) async {
-    final path = await localFileOf(address);
+    final path = isSiteAddress(address) ? await siteFileOf(address) : await localFileOf(address);
     // stat e non length: un file che non c'è non ha dimensione da rifiutare,
     // e l'errore giusto lo dà la decodifica.
     final size = (await File(path).stat()).size;

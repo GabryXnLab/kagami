@@ -206,6 +206,26 @@ void main() {
   group('gli aggiornamenti della home', () {
     Set<String> read(int count) => {for (var i = 1; i <= count; i++) '$i'};
 
+    SeriesSignals series(
+      String key, {
+      required int total,
+      required Set<String> readIds,
+      int? seen,
+      DateTime? opened,
+      bool withIndex = false,
+    }) =>
+        SeriesSignals.of(
+          entry(key: key, chapters: total, archived: total, latest: giugno),
+          SeriesState(readChapters: readIds, lastOpenedAt: opened ?? gennaio),
+          seenChapters: seen,
+          chapters: withIndex
+              ? [for (var i = 1; i <= total; i++) chapter('$i', i)]
+              : null,
+        );
+
+    List<String> keys(Iterable<SeriesSignals> all) =>
+        homeUpdates(all, const HomeUpdatesSettings()).map((s) => s.entry.key).toList();
+
     test('una serie appena scaricata e mai cominciata non è un aggiornamento',
         () {
       final signals =
@@ -214,39 +234,44 @@ void main() {
       expect(homeUpdates([signals], const HomeUpdatesSettings()), isEmpty);
     });
 
-    test('ci entrano le serie con pochi capitoli dopo l\'ultimo letto', () {
-      final near = SeriesSignals.of(
-        entry(key: 'near', archived: 100, latest: gennaio),
-        SeriesState(readChapters: read(97)),
+    test('letta tutta e con un capitolo nuovo recente: dentro', () {
+      expect(keys([series('a', total: 11, readIds: read(10), seen: 10)]), ['a']);
+    });
+
+    test('cinque non letti in coda: dentro; sei: fuori', () {
+      expect(keys([series('a', total: 15, readIds: read(10), seen: 10)]), ['a']);
+      expect(keys([series('a', total: 16, readIds: read(10), seen: 10)]), isEmpty);
+    });
+
+    test('un buco a metà, con letti dopo un non letto: fuori', () {
+      final gap = series(
+        'a',
+        total: 10,
+        readIds: {...read(5), '8', '9', '10'},
+        seen: 8,
+        withIndex: true,
       );
-      final far = SeriesSignals.of(
-        entry(key: 'far', archived: 100, latest: giugno),
-        SeriesState(readChapters: read(10)),
-      );
-      final done = SeriesSignals.of(
-        entry(key: 'done', archived: 10, latest: giugno),
-        SeriesState(readChapters: read(10)),
-      );
-      final fresh = SeriesSignals.of(
-        entry(key: 'fresh', archived: 12, latest: giugno),
-        SeriesState(readChapters: read(10)),
-      );
-      expect(near.pendingChapters, 3);
-      expect(far.pendingChapters, 90);
+      expect(gap.unreadCount, 2);
+      expect(gap.unreadGap, isTrue);
+      expect(keys([gap]), isEmpty);
+      final tail = series('b', total: 10, readIds: read(8), seen: 8, withIndex: true);
+      expect(tail.unreadGap, isFalse);
+      expect(keys([tail]), ['b']);
+    });
+
+    test('senza arrivo recente: fuori, anche con pochi non letti', () {
+      expect(keys([series('a', total: 12, readIds: read(10))]), isEmpty);
       expect(
-        homeUpdates([near, far, done, fresh], const HomeUpdatesSettings())
-            .map((s) => s.entry.key),
-        ['fresh', 'near'],
+        keys([series('a', total: 12, readIds: read(10), seen: 12)]),
+        isEmpty,
       );
+    });
+
+    test('il tetto si sceglie nelle impostazioni', () {
+      final all = [series('a', total: 16, readIds: read(10), seen: 10)];
       expect(
-        homeUpdates([near, far, fresh], const HomeUpdatesSettings(maxPending: 2))
-            .map((s) => s.entry.key),
-        ['fresh'],
-      );
-      expect(
-        homeUpdates([near, far, fresh], const HomeUpdatesSettings(maxPending: 90))
-            .map((s) => s.entry.key),
-        unorderedEquals(['fresh', 'far', 'near']),
+        homeUpdates(all, const HomeUpdatesSettings(maxPending: 6)),
+        hasLength(1),
       );
     });
 

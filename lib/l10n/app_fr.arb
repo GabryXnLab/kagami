@@ -1430,5 +1430,17 @@
   "sitesCatalogUse": "Utiliser le catalogue",
   "sitesCatalogOff": "Désactivé : seuls les sites inclus et les tiens comptent, et l'appli ne fait aucune requête réseau pour cela.",
   "sitesCatalogIssue": "Édition {serial} du {date}",
-  "sitesCatalogChecked": "Dernière vérification : {when}"
+  "sitesCatalogChecked": "Dernière vérification : {when}",
+  "networkStillOffline": "Toujours pas de connexion. Nouvel essai automatique dès le retour du réseau.",
+  "seriesChapterCachedOffline": "En cache : s'ouvre sans connexion",
+  "settingsStreamCacheTitle": "Cache de la lecture depuis les sites",
+  "settingsStreamCacheNote": "Les planches lues depuis le site sont gardées jusqu'à {limit} ; ensuite le chapitre ouvert le plus anciennement est supprimé",
+  "settingsStreamPrefetchTitle": "Précharger aussi avec les données mobiles",
+  "settingsStreamPrefetchNote": "Pour l'instant l'application ne distingue pas le Wi-Fi des données mobiles et précharge toujours le chapitre suivant : ce réglage agira quand elle le pourra",
+  "previewOpenSeries": "Ouvrir la fiche",
+  "previewProgress": "{read} chapitres lus sur {total}",
+  "previewNewChapters": "{count, plural, =1{1 nouveau chapitre} other{{count} nouveaux chapitres}}",
+  "previewDownloadNext": "Télécharger le suivant",
+  "previewLatestChapter": "Dernier : ch. {number}",
+  "previewResume": "Reprendre · {chapter}"
 }

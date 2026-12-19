@@ -64,7 +64,9 @@ class CoverImage extends ConsumerWidget {
       fallback: image.fallback,
       width: width,
       fit: fit,
-      natural: !full,
+      // Senza miniatura la griglia legge la copertina intera (800×1200 e
+      // oltre): quella si decodifica alla misura della cella.
+      natural: !full && entry.coverThumbnail != null,
       // La copertina piena arriva qualche fotogramma dopo: nel frattempo c'è
       // la miniatura, già decodificata dalla griglia, invece di un riquadro
       // grigio che lampeggia a fine volo.

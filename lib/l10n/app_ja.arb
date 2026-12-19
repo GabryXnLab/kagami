@@ -1430,5 +1430,17 @@
   "sitesCatalogUse": "カタログを使う",
   "sitesCatalogOff": "オフ: 内蔵サイトと自分のサイトだけが有効になり、アプリはこのための通信を行いません。",
   "sitesCatalogIssue": "第 {serial} 版（{date}）",
-  "sitesCatalogChecked": "最終確認: {when}"
+  "sitesCatalogChecked": "最終確認: {when}",
+  "networkStillOffline": "まだ接続できません。ネットワークが戻りしだい自動で再試行します。",
+  "seriesChapterCachedOffline": "キャッシュ済み：オフラインでも開けます",
+  "settingsStreamCacheTitle": "サイトから読む際のキャッシュ",
+  "settingsStreamCacheNote": "サイトから読んだページは最大 {limit} まで保存され、超えると最も前に開いた章から削除されます",
+  "settingsStreamPrefetchTitle": "モバイルデータでも先読みする",
+  "settingsStreamPrefetchNote": "現在アプリはWi-Fiとモバイルデータを区別できず、次の章を常に先読みします。区別できるようになった時点でこの設定が有効になります",
+  "previewOpenSeries": "詳細を開く",
+  "previewProgress": "{total}話中{read}話を読了",
+  "previewNewChapters": "{count, plural, other{新着{count}話}}",
+  "previewDownloadNext": "次の話をダウンロード",
+  "previewLatestChapter": "最新: 第{number}話",
+  "previewResume": "続きを読む · {chapter}"
 }

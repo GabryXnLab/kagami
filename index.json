@@ -1,7 +1,7 @@
 {
   "catalog": 1,
-  "serial": 5,
-  "issuedAt": "2026-12-15T10:02:12Z",
+  "serial": 6,
+  "issuedAt": "2026-12-19T11:00:44Z",
   "sites": {
     "asurascans": {
       "state": "ok",
@@ -40,6 +40,12 @@
     "mangak": {
       "state": "ok",
       "variants": [
+        {
+          "version": 5,
+          "minEngine": 8,
+          "sha256": "efc44ef714b350cc85b0469a8d26ce1df695d0c77319d71e65a1e81c4426c676",
+          "path": "sites/mangak-5.json"
+        },
         {
           "version": 4,
           "minEngine": 9,

@@ -414,6 +414,93 @@ void main() {
     expect(File(p.join(files.directory.path, 'repair.json')).existsSync(), isFalse);
   });
 
+  test('un audit dal file conta senza scrivere: audit.json, niente storia, file della richiesta tolto', () async {
+    final (root, folder) = await seedLibrary();
+    final lines = <String>[];
+    final worker = ServerWorker(
+      files,
+      ArchiveEnvironment(
+        scratch: Directory(p.join(dir.path, 'scratch')),
+        storeFor: (_) => LocalStore(root),
+        httpFor: (provider, {userAgent, cookies = const {}}) => _Page(),
+      ),
+      blocked: () async => null,
+      folder: () => 'f',
+      browser: SuppliedPages(const {}),
+      repairWatch: const Duration(milliseconds: 30),
+      retryAfter: const Duration(hours: 1),
+      log: lines.add,
+    )..start();
+    await queueRepair(files, RepairRequest(null, null, RepairMode.audit));
+    final result = File(p.join(files.directory.path, auditFileName));
+    final request = File(p.join(files.directory.path, 'repair.json'));
+    // La richiesta si toglie dopo audit.json: chiudere fra le due cose la lascia
+    // (di proposito, un worker che chiude non la dimentica), quindi si aspettano entrambe.
+    await until(() async => result.existsSync() && !request.existsSync());
+    await worker.close();
+    final audit = jsonDecode(await result.readAsString()) as Map;
+    expect([audit['repair'], audit['seriesChecked'], audit['short'], audit['errors']], [false, 1, 0, 0]);
+    expect(lines, contains(startsWith('Capitoli monchi: 0')));
+    expect(await files.history(), isEmpty);
+    expect(jsonDecode(await File(p.join(root, folder, 'series.json')).readAsString())['title'], 'Vecchio titolo');
+    expect(request.existsSync(), isFalse);
+  });
+
+  test('dopo il controllo un campione a rotazione delle serie in corso passa dall\'audit, col suo costo', () async {
+    final (root, _) = await seedLibrary();
+    await files.ongoing.parent.create(recursive: true);
+    for (final id in ['disfarming', 'altra']) {
+      await Tracking(files.ongoing).record(
+        Series(provider: 'manhwaread', id: id, title: id, url: 'https://manhwaread.com/manhwa/$id/', coverUrl: null,
+            metadata: const {}, chapters: const []),
+        const ArchiveTarget(destination: ArchiveDestination.drive, folderId: 'f'),
+        settled: const [],
+        metadata: const {'releaseStatus': 'ongoing'},
+      );
+    }
+    final lines = <String>[];
+    ServerWorker make() => ServerWorker(
+          files,
+          ArchiveEnvironment(
+            scratch: Directory(p.join(dir.path, 'scratch')),
+            storeFor: (_) => LocalStore(root),
+            httpFor: (provider, {userAgent, cookies = const {}}) => _Page(),
+          ),
+          blocked: () async => null,
+          folder: () => 'f',
+          browser: SuppliedPages(const {_manhwa: _manhwaPage}),
+          auditSample: 1,
+          log: lines.add,
+        );
+    final worker = make();
+    await worker.configureCheck(library: false);
+    await worker.checkNow();
+    final file = File(p.join(files.directory.path, integrityFileName));
+    var state = jsonDecode(await file.readAsString()) as Map;
+    // Mai controllate tutte e due: tocca alla prima in ordine.
+    expect((state['checkedAt'] as Map).keys, ['manhwaread:disfarming']);
+    expect((state['last'] as Map)['series'], 1);
+    expect((state['last'] as Map)['short'], 0);
+    expect(lines, contains(startsWith('Integrità: 1 serie, ')));
+    await worker.checkNow();
+    await worker.close();
+    state = jsonDecode(await file.readAsString()) as Map;
+    // Poi all'altra, che nella libreria non c'è: il giro passa oltre lo stesso.
+    expect((state['checkedAt'] as Map).keys, unorderedEquals(['manhwaread:disfarming', 'manhwaread:altra']));
+    expect((state['last'] as Map)['series'], 0);
+  });
+
+  test('RepairRequest: il modo va nel file, e due modi diversi diventano una riparazione che conta', () {
+    final audit = RepairRequest('mangak', null, RepairMode.audit);
+    expect(audit.toJson(), {'site': 'mangak', 'mode': 'audit'});
+    expect(RepairRequest.fromJson(audit.toJson())!.sameAs(audit), isTrue);
+    expect(audit.sameAs(RepairRequest('mangak', null)), isFalse);
+    final merged = audit.merge(RepairRequest('mangak', null));
+    expect([merged.site, merged.mode], ['mangak', RepairMode.pages]);
+    expect(audit.merge(RepairRequest('mangak', null, RepairMode.audit)).mode, RepairMode.audit);
+    expect(RepairRequest.fromJson({'keys': ['a']})!.mode, RepairMode.repair);
+  });
+
   test('una riparazione fermata dalla rete resta nel file, e un worker nuovo la riprende', () async {
     final (root, _) = await seedLibrary();
     final file = File(p.join(files.directory.path, 'repair.json'));

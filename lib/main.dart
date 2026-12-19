@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:kagami_archive/renderer.dart' show installPageRenderer;
+import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:sentry_flutter/sentry_flutter.dart';
 
@@ -21,6 +22,7 @@ import 'src/data/network.dart';
 import 'src/data/notifications.dart';
 import 'src/data/sentry_scrub.dart';
 import 'src/data/share_intake.dart';
+import 'src/data/site_stream.dart';
 import 'src/l10n.dart';
 import 'src/native_licenses.dart';
 import 'src/providers.dart';
@@ -40,6 +42,7 @@ Future<void> main() async {
   ArrivalNotifications.instance.start();
   SharedText.instance.start();
   final directories = await AppDirectories.resolve();
+  SiteChapterStore.instance = SiteChapterStore(Directory(p.join(directories.cache, 'site-stream')));
   final databases = AccountDatabases(await getApplicationDocumentsDirectory());
   // Quale file di dati si apre dipende da chi è dentro: la sessione si attende
   // (tetto 5 s) solo se serve a decidere, cioè se la nota dello slot manca.

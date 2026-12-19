@@ -5535,4 +5535,56 @@ class AppLocalizationsZh extends AppLocalizations {
   String sitesCatalogChecked(String when) {
     return '上次检查：$when';
   }
+
+  @override
+  String get networkStillOffline => '仍然没有连接。网络恢复后会自动重试。';
+
+  @override
+  String get seriesChapterCachedOffline => '已缓存：无网络也能打开';
+
+  @override
+  String get settingsStreamCacheTitle => '从网站阅读的缓存';
+
+  @override
+  String settingsStreamCacheNote(String limit) {
+    return '从网站读取的页面最多保留 $limit；超出后会删除最早打开的章节';
+  }
+
+  @override
+  String get settingsStreamPrefetchTitle => '使用移动数据时也预加载';
+
+  @override
+  String get settingsStreamPrefetchNote =>
+      '目前应用无法区分 Wi-Fi 和移动数据，总会预加载下一章；能区分之后此开关才会生效';
+
+  @override
+  String get previewOpenSeries => '打开详情';
+
+  @override
+  String previewProgress(int read, int total) {
+    return '已读 $read/$total 话';
+  }
+
+  @override
+  String previewNewChapters(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count 个新章节',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get previewDownloadNext => '下载下一话';
+
+  @override
+  String previewLatestChapter(String number) {
+    return '最新：第 $number 话';
+  }
+
+  @override
+  String previewResume(String chapter) {
+    return '继续阅读 · $chapter';
+  }
 }

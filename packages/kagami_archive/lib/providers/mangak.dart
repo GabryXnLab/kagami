@@ -17,10 +17,13 @@ final RegExp _nextData = RegExp(
   r'<script id="__NEXT_DATA__" type="application/json">(.*?)</script>',
   dotAll: true,
 );
-final RegExp _slug = RegExp(r'^/([a-z0-9]+(?:-[a-z0-9]+)*)/?$');
-final RegExp _chapterPath = RegExp(r'^/([a-z0-9]+(?:-[a-z0-9]+)*)/[a-z0-9]+(?:-[a-z0-9]+)*/?$');
-final RegExp _chapterSlug = RegExp(r'^[a-z0-9]+(?:-[a-z0-9]+)*$');
-final RegExp _mediaHost = RegExp(r'^rx\.qvzr[a-z]\.org$');
+// Da dicembre 2026 il sito sta sotto `/titles/<id>-<slug>/<id>-<capitolo>`;
+// i link di prima (`/<slug>/<capitolo>`) rimandano lì e restano nelle
+// librerie, quindi valgono tutte e due le forme.
+final RegExp _slug = RegExp(r'^/(?:titles/)?([A-Za-z0-9]+(?:-[A-Za-z0-9]+)*)/?$');
+final RegExp _chapterPath = RegExp(r'^(/(?:titles/)?(?!titles/)[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*)/[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*/?$');
+final RegExp _chapterSlug = RegExp(r'^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$');
+final RegExp _mediaHost = RegExp(r'^(?:rx\.qvzr|tx\.tvzk)[a-z]\.org$');
 
 Map<String, Object?> _payload(Uint8List body, String phase) {
   final found = _nextData.firstMatch(utf8.decode(body, allowMalformed: true));
@@ -49,7 +52,7 @@ class MangaK extends Provider {
   @override
   String? seriesOfChapter(String url) {
     final found = siteMatch(url, hosts: const {'mangak.io'}, path: _chapterPath);
-    return found == null ? null : 'https://mangak.io/${found[1]}';
+    return found == null ? null : 'https://mangak.io${found[1]}';
   }
 
   @override

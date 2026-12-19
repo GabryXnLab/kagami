@@ -159,6 +159,40 @@ void main() {
     expect(pages.of('C1').single.aspectRatio, closeTo(0.666, 0.001));
   });
 
+  // S1: la testata di `library.json` si controllava decodificando il file
+  // intero sul thread dell'interfaccia, prima di ridecodificarlo in `compute`.
+  // I controlli stanno ora nella funzione che `compute` esegue, e i loro
+  // errori attraversano l'isolate com'erano.
+  test('i controlli di formato di library.json girano nel parser in background', () async {
+    LibraryProblem? problem(String source) {
+      try {
+        parseLibraryFile(source);
+        return null;
+      } on LibraryException catch (e) {
+        return e.problem;
+      }
+    }
+
+    expect(problem('{rotto'), LibraryProblem.unreadable);
+    expect(problem('[]'), LibraryProblem.unreadable);
+    expect(problem('{"format":"altro","series":[]}'), LibraryProblem.unreadable);
+    expect(problem('{"format":"malf","formatVersion":99,"series":[]}'),
+        LibraryProblem.unsupported);
+    expect(parseLibraryFile('{"format":"malf","formatVersion":1,'
+            '"series":[{"key":"k","title":"T"}]}')
+        .series.single.key, 'k');
+
+    final future = await Directory.systemTemp.createTemp('kagami-futura');
+    await File(p.join(future.path, libraryIndexFile))
+        .writeAsString('{"format":"malf","formatVersion":99,"series":[]}');
+    await expectLater(
+      LibraryRepository(future.path).loadLibrary(),
+      throwsA(isA<LibraryException>()
+          .having((e) => e.problem, 'problem', LibraryProblem.unsupported)),
+    );
+    await future.delete(recursive: true);
+  });
+
   test('una cartella senza indice si distingue da una illeggibile', () async {
     final empty = await Directory.systemTemp.createTemp('kagami-vuota');
     await expectLater(

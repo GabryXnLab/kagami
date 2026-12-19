@@ -5793,4 +5793,59 @@ class AppLocalizationsEs extends AppLocalizations {
   String sitesCatalogChecked(String when) {
     return 'Última comprobación: $when';
   }
+
+  @override
+  String get networkStillOffline =>
+      'Sigue sin conexión. Se reintentará solo en cuanto vuelva la red.';
+
+  @override
+  String get seriesChapterCachedOffline => 'En caché: se abre sin conexión';
+
+  @override
+  String get settingsStreamCacheTitle => 'Caché de la lectura desde sitios';
+
+  @override
+  String settingsStreamCacheNote(String limit) {
+    return 'Las páginas leídas del sitio se guardan hasta $limit; después se borra el capítulo abierto hace más tiempo';
+  }
+
+  @override
+  String get settingsStreamPrefetchTitle =>
+      'Precargar también con datos móviles';
+
+  @override
+  String get settingsStreamPrefetchNote =>
+      'Por ahora la app no distingue Wi-Fi de datos móviles y siempre precarga el capítulo siguiente: este interruptor tendrá efecto cuando pueda distinguirlos';
+
+  @override
+  String get previewOpenSeries => 'Abrir la ficha';
+
+  @override
+  String previewProgress(int read, int total) {
+    return '$read de $total capítulos leídos';
+  }
+
+  @override
+  String previewNewChapters(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count capítulos nuevos',
+      one: '1 capítulo nuevo',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get previewDownloadNext => 'Descargar el siguiente';
+
+  @override
+  String previewLatestChapter(String number) {
+    return 'Último: cap. $number';
+  }
+
+  @override
+  String previewResume(String chapter) {
+    return 'Continuar · $chapter';
+  }
 }

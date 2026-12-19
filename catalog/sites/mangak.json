@@ -2,13 +2,13 @@
   "format": 2,
   "id": "mangak",
   "name": "MangaK",
-  "version": 3,
+  "version": 5,
   "home": "https://mangak.io",
   "hosts": ["mangak.io", "api.mangak.io"],
-  "mediaHosts": ["rx.resmk.org", "rx.qvzr?.org"],
+  "mediaHosts": ["rx.resmk.org", "rx.qvzr?.org", "tx.tvzk?.org"],
   "series": {
-    "path": "^/([a-z0-9-]+)/?$",
-    "url": "https://mangak.io/{id}",
+    "path": "^/(?:titles/)?([A-Za-z0-9-]+)/?$",
+    "url": {"try": ["https://mangak.io/{id}", "https://mangak.io/titles/{id}"]},
     "vars": {
       "data": {"css": "script#__NEXT_DATA__", "json": "props.pageProps"},
       "mangaId": {"var": "data", "json": "initialManga.id"},
@@ -39,13 +39,13 @@
       "title": {"json": "name"},
       "url": {
         "json": "url",
-        "regex": "^/[a-z0-9-]+/[a-z0-9-]+$",
+        "regex": "^/(?:titles/)?[A-Za-z0-9-]+/[A-Za-z0-9-]+$",
         "base": "https://mangak.io"
       }
     }
   },
   "chapter": {
-    "path": "^/([a-z0-9-]+)/[a-z0-9-]+/?$",
+    "path": "^/(?:titles/)?((?!titles/)[A-Za-z0-9-]+)/[A-Za-z0-9-]+/?$",
     "vars": {
       "data": {"css": "script#__NEXT_DATA__", "json": "props.pageProps"}
     },
@@ -57,14 +57,7 @@
       "url": {"json": "url"},
       "width": {"json": "width"},
       "height": {"json": "height"}
-    },
-    "fallback": [
-      {
-        "api": "https://api.mangak.io/titles/{titleId}/chapters/{chapterId}/images",
-        "json": true,
-        "pages": {"items": {"json": "data.images"}}
-      }
-    ]
+    }
   },
   "search": {
     "url": {

@@ -32,6 +32,7 @@ import '../providers.dart';
 import '../providers_backup.dart';
 import '../providers_shares.dart';
 import '../providers_social.dart';
+import '../providers_stream.dart';
 import 'drive_received_sheet.dart';
 import 'drive_share_sheet.dart';
 import 'app_shell.dart';
@@ -502,6 +503,8 @@ class _LibraryPage extends ConsumerWidget {
         const SizedBox(height: 26),
         KSection(l10n.settingsReadAhead),
         const _ReadAheadWindow(),
+        const SizedBox(height: 12),
+        const _StreamCache(),
         const SizedBox(height: 26),
         KSection(l10n.settingsAutoCleanup),
         const _AutoCleanup(),
@@ -537,6 +540,51 @@ class _ReadAheadWindow extends ConsumerWidget {
             values: [for (var count = 1; count <= ReadAheadWindowNotifier.max; count++) count],
             label: l10n.settingsHomeUpdatesChapters,
             onChosen: ref.read(readAheadWindowProvider.notifier).change,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// La cache dei capitoli letti dal sito senza scaricarli: il tetto e il
+/// precarico con i dati. Lo spazio occupato non si mostra: lo store non lo sa
+/// senza scorrere tutta la cache.
+class _StreamCache extends ConsumerWidget {
+  const _StreamCache();
+
+  static String _size(int bytes) =>
+      bytes >= 1 << 30 ? '${bytes >> 30} GB' : '${bytes >> 20} MB';
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = context.l10n;
+    final limit = ref.watch(streamCacheBytesProvider);
+    final onData = ref.watch(streamPrefetchOnDataProvider);
+    return KGroup(
+      children: [
+        KTile(
+          icon: LucideIcons.hardDriveDownload,
+          title: l10n.settingsStreamCacheTitle,
+          subtitle: l10n.settingsStreamCacheNote(_size(limit)),
+          trailing: _Value(_size(limit)),
+          onTap: () => _choose<int>(
+            context,
+            title: l10n.settingsStreamCacheTitle,
+            current: limit,
+            values: streamCacheChoices,
+            label: _size,
+            onChosen: ref.read(streamCacheBytesProvider.notifier).set,
+          ),
+        ),
+        KTile(
+          icon: LucideIcons.signal,
+          title: l10n.settingsStreamPrefetchTitle,
+          subtitle: l10n.settingsStreamPrefetchNote,
+          onTap: () => ref.read(streamPrefetchOnDataProvider.notifier).set(!onData),
+          trailing: Switch(
+            value: onData,
+            onChanged: ref.read(streamPrefetchOnDataProvider.notifier).set,
           ),
         ),
       ],

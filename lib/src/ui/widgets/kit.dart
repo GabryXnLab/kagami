@@ -137,6 +137,7 @@ class KButton extends StatelessWidget {
     this.expand = false,
     this.height = 50,
     this.tone,
+    this.busy = false,
     super.key,
   });
 
@@ -148,6 +149,10 @@ class KButton extends StatelessWidget {
 
   /// Un colore diverso dall'accento, per le azioni che non sono "leggi".
   final Color? tone;
+
+  /// L'azione è partita e non ha ancora finito: al posto dell'icona gira un
+  /// indicatore, e un'altra pressione non fa niente.
+  final bool busy;
 
   @override
   Widget build(BuildContext context) {
@@ -161,7 +166,7 @@ class KButton extends StatelessWidget {
         duration: const Duration(milliseconds: 180),
         opacity: onPressed == null ? 0.4 : 1,
         child: KPress(
-          onTap: onPressed,
+          onTap: busy ? null : onPressed,
           child: Container(
             height: height,
             width: expand ? double.infinity : null,
@@ -174,7 +179,10 @@ class KButton extends StatelessWidget {
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                if (icon != null) ...[
+                if (busy) ...[
+                  _Spinner(size: 17, color: foreground),
+                  const SizedBox(width: 9),
+                ] else if (icon != null) ...[
                   Icon(icon, size: 17, color: foreground),
                   const SizedBox(width: 9),
                 ],
@@ -193,6 +201,75 @@ class KButton extends StatelessWidget {
       ),
     );
   }
+}
+
+/// «Riprova», e ogni gesto che parte e si fa aspettare: dalla pressione alla
+/// fine dell'azione gira un indicatore al posto dell'icona e altre pressioni
+/// non fanno niente. Senza, un controllo che dura qualche secondo sembra un
+/// pulsante rotto, e lo si preme finché non va.
+class KRetryButton extends StatefulWidget {
+  const KRetryButton({
+    required this.label,
+    required this.onPressed,
+    this.icon = LucideIcons.refreshCw,
+    this.filled = false,
+    this.foreground,
+    super.key,
+  });
+
+  final String label;
+  final Future<void> Function() onPressed;
+  final IconData icon;
+
+  /// Il pulsante pieno di [KButton] invece di quello di testo.
+  final bool filled;
+
+  /// Il colore del pulsante di testo, dove lo sfondo non è quello del tema.
+  final Color? foreground;
+
+  @override
+  State<KRetryButton> createState() => _KRetryButtonState();
+}
+
+class _KRetryButtonState extends State<KRetryButton> {
+  bool _busy = false;
+
+  Future<void> _press() async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      await widget.onPressed();
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (widget.filled) {
+      return KButton(label: widget.label, icon: widget.icon, busy: _busy, onPressed: _press);
+    }
+    final color = widget.foreground ?? context.colors.primary;
+    return TextButton.icon(
+      onPressed: _busy ? null : _press,
+      icon: _busy ? _Spinner(size: 15, color: color) : Icon(widget.icon, size: 15),
+      label: Text(widget.label),
+      style: TextButton.styleFrom(foregroundColor: color, disabledForegroundColor: color),
+    );
+  }
+}
+
+class _Spinner extends StatelessWidget {
+  const _Spinner({required this.size, required this.color});
+
+  final double size;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) => SizedBox.square(
+        dimension: size,
+        child: CircularProgressIndicator(strokeWidth: 2, color: color),
+      );
 }
 
 /// Il pulsante secondario: stessa forma, nessun riempimento.

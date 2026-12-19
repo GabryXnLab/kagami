@@ -14,6 +14,7 @@ nasce qui, poi nel codice.
 | `schema.sql` | le stesse migrazioni una dopo l'altra, per un backend nuovo |
 | `rls-test.sql` | le regole, provate: una transazione che alla fine si annulla |
 | `local-shim.sql`, `test.sh` | il minimo di Supabase su un Postgres usa e getta, per provarle senza un backend |
+| `0016_quota_grants.sql` | toglie le concessioni di `kagami_quota` dove nasce con la 0008; dove la 0007 le ha già tolte non cambia niente |
 
 ## Applicarlo
 
@@ -26,20 +27,11 @@ come destinatario del token (lo stesso che usa `google_sign_in` nell'app).
 
 Un'app più nuova del backend non si rompe: una tabella che manca vale «funzione non disponibile».
 
-## Le segnalazioni del social
+## La comunità
 
-`reports` (0005, `docs/social.md`) non ha nessuna regola di lettura: l'app scrive una segnalazione e
-non la rilegge più, e nell'app non c'è un pannello di moderazione. Le legge **chi gestisce il
-backend**, con `service_role` (la chiave di servizio, o `psql` come proprietario dello schema):
-
-```sql
-SELECT r.at, r.target, r.target_id, r.target_user, r.reason, r.note, r.snapshot
-  FROM public.reports r ORDER BY r.at DESC;
-```
-
-`snapshot` è la copia del testo al momento della segnalazione: resta anche se l'autore lo toglie.
-Un contenuto con tre o più segnalazioni (`flags`) l'app lo mostra coperto, non lo toglie: toglierlo è
-una scelta di chi gestisce, con `DELETE` da `service_role`.
+La «Comunità» (docs/social.md) non sta in questo schema: è una sola, quella del manutentore, e vive solo
+nel suo backend. Per questo la numerazione delle migrazioni ha dei salti (0005, 0006, 0009) e due migrazioni
+(0007, 0012) qui sono la sola metà pubblica: la metà della comunità ha lo stesso numero e si applica insieme.
 
 ## Cambiarlo
 

@@ -28,6 +28,8 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:kagami_archive/http.dart' show CloudflareChallenge;
+import 'package:kagami_archive/providers.dart' as site show Provider;
 import 'package:wakelock_plus/wakelock_plus.dart';
 
 import '../data/drive.dart';
@@ -37,14 +39,19 @@ import '../data/page_decoder.dart';
 import '../data/phone_tiles.dart';
 import '../data/reader_probe.dart';
 import '../data/reader_settings.dart';
+import '../data/site_stream.dart';
 import '../data/user_repository.dart';
 import '../format/malf.dart';
 import '../format/reading.dart';
 import '../l10n.dart';
 import '../providers.dart';
+import '../providers_stream.dart';
 import 'page_bands.dart';
+import 'reader_offline.dart';
 import 'reader_metrics.dart';
+import 'reader_stream.dart';
 import 'theme.dart';
+import 'drive_ui.dart' show retryOffline;
 import 'widgets/kit.dart';
 
 /// Ogni quanto la posizione arriva su disco.
@@ -109,6 +116,7 @@ Future<void> openReader(
   required String seriesKey,
   required String chapterId,
   int? page,
+  StreamSource? stream,
 }) =>
     Navigator.of(context).push(
       PageRouteBuilder<void>(
@@ -118,6 +126,7 @@ Future<void> openReader(
           seriesKey: seriesKey,
           chapterId: chapterId,
           page: page,
+          stream: stream,
         ),
         transitionsBuilder: (_, animation, _, child) =>
             FadeTransition(opacity: animation, child: child),
@@ -129,11 +138,16 @@ class ReaderScreen extends ConsumerStatefulWidget {
     required this.seriesKey,
     required this.chapterId,
     this.page,
+    this.stream,
     super.key,
   });
 
   final String seriesKey;
   final String chapterId;
+
+  /// I capitoli non scaricati della serie, dal sito: lo scaricato vince
+  /// sempre, e con un sito si va avanti e indietro anche fra questi.
+  final StreamSource? stream;
 
   /// Da quale pagina aprire, quando ci si arriva da un segnalibro invece che
   /// dalla ripresa.
@@ -156,6 +170,10 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
   /// volta per capitolo.
   String? _checked;
   Future<bool>? _arrival;
+
+  /// La lettura dal sito di [ReaderScreen.stream]: capitoli aperti,
+  /// precarico del successivo e tetto della cache.
+  StreamReading? _streaming;
 
   /// Il capitolo di cui si stanno portando giù le tavole da Drive.
   String? _warmed;
@@ -201,6 +219,14 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
     _reading = ref.read(readingProvider.notifier);
     _readAhead = ref.read(readAheadProvider.notifier);
     AutoCleanup.holding.add(widget.seriesKey);
+    if (widget.stream case final source?) {
+      _streaming = StreamReading(
+        source,
+        maxBytes: ref.read(streamCacheBytesProvider),
+        mayPrefetch: () => mounted && mayPrefetchAhead(onData: ref.read(streamPrefetchOnDataProvider)),
+      );
+      unawaited(_streaming!.start(widget.chapterId).catchError((Object _) {}));
+    }
     _loadSettings();
     _hideSystemBars();
   }
@@ -213,6 +239,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
     AutoCleanup.holding.remove(widget.seriesKey);
     _reading.commitProgress();
     _closeSession();
+    unawaited(_streaming?.leave(_chapterId).catchError((Object _) {}));
     PhoneTiles.instance.stop();
     // Le fasce servivano a questa lettura: fuori dal lettore nessuno le
     // guarda più, e sono la parte pesante della memoria dell'app.
@@ -350,20 +377,24 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
       );
     }
 
-    final readable = index.readable.sorted((a, b) => a.order.compareTo(b.order));
-    final position = readable.indexWhere((chapter) => chapter.id == _chapterId);
+    final streaming = _streaming != null;
+    final order = readingOrder(index, streaming: streaming);
+    final position = order.indexWhere((chapter) => chapter.id == _chapterId);
     if (position < 0) {
       return _ReaderMessage(context.l10n.readerChapterNotOnPhone);
     }
-    final chapter = readable[position];
+    final chapter = order[position];
+    final next = position + 1 < order.length ? order[position + 1] : null;
+    final previous = position > 0 ? order[position - 1] : null;
+    if (readsFromSite(chapter, streaming: streaming)) {
+      return _buildStreamed(entry, order, position, next: next, previous: previous);
+    }
     final files = library.pagePaths(entry, chapter, pages, chapters);
     if (files.isEmpty) {
       return _ReaderMessage(context.l10n.readerChapterNoPages);
     }
     final tiles = library.tilePaths(entry, chapter, pages, chapters);
 
-    final next = position + 1 < readable.length ? readable[position + 1] : null;
-    final previous = position > 0 ? readable[position - 1] : null;
     _sizeBandCache(context);
     if (_warmed != chapter.id) {
       _warmedAfter = const [];
@@ -386,7 +417,97 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
         if (arrived.data == false) {
           return _ReaderMessage(context.l10n.readerPagesNotOnPhone);
         }
-        return Scaffold(
+        return _readerView(
+          entry: entry,
+          chapter: chapter,
+          files: files,
+          tiles: tiles,
+          pages: pages.of(chapter.id),
+          chapterNumber: position + 1,
+          readable: order,
+          next: next,
+          previous: previous,
+        );
+      },
+    );
+  }
+
+  /// Un capitolo che non è né sul telefono né su Drive, dal sito: le tavole
+  /// arrivano in SiteChapterStore mentre si legge.
+  Widget _buildStreamed(
+    SeriesEntry entry,
+    List<ChapterEntry> order,
+    int position, {
+    ChapterEntry? next,
+    ChapterEntry? previous,
+  }) {
+    final streaming = _streaming!;
+    final chapter = order[position];
+    final provider = streaming.source.provider;
+    _sizeBandCache(context);
+    return FutureBuilder<StreamedPages>(
+      future: streaming.open(chapter.id, from: (count) => _resumeSpot(chapter.id, count).page),
+      builder: (context, opened) {
+        if (opened.hasError) {
+          final error = opened.error!;
+          return _ReaderMessage(
+            siteProblemText(error, provider: provider, fallback: context.l10n.readerChapterNoPages),
+            onVerify: error is CloudflareChallenge && provider.browser != null
+                ? () async {
+                    if (!await verifySite(context, streaming.source) || !mounted) return;
+                    setState(() => streaming.forget(chapter.id));
+                  }
+                : null,
+          );
+        }
+        final data = opened.data;
+        if (data == null) {
+          return const Scaffold(
+            backgroundColor: Colors.black,
+            body: Center(child: CircularProgressIndicator()),
+          );
+        }
+        if (data.files.isEmpty) {
+          return _ReaderMessage(context.l10n.readerChapterNoPages);
+        }
+        return _readerView(
+          entry: entry,
+          chapter: chapter,
+          files: data.files,
+          tiles: const [],
+          pages: data.pages,
+          chapterNumber: position + 1,
+          readable: order,
+          next: next,
+          previous: previous,
+          siteProvider: provider,
+          onVerifySite: provider.browser == null ? null : _verifySite,
+        );
+      },
+    );
+  }
+
+  /// La verifica del sito chiesta da una tavola: superata, si riprovano
+  /// le tavole che l'aspettavano.
+  Future<void> _verifySite() async {
+    if (!await verifySite(context, _streaming!.source)) return;
+    PageBandCache.instance.retryFailed((error) => error is CloudflareChallenge);
+  }
+
+  Widget _readerView({
+    required SeriesEntry entry,
+    required ChapterEntry chapter,
+    required List<String> files,
+    required List<List<String>> tiles,
+    required List<PageEntry> pages,
+    required int chapterNumber,
+    required List<ChapterEntry> readable,
+    ChapterEntry? next,
+    ChapterEntry? previous,
+    site.Provider? siteProvider,
+    Future<void> Function()? onVerifySite,
+  }) =>
+      Scaffold(
           backgroundColor: switch (_settings.background) {
             ReaderBackground.black => Colors.black,
             ReaderBackground.grey => const Color(0xFF222226),
@@ -399,21 +520,25 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
                 key: ValueKey(chapter.id),
                 files: files,
                 tiles: tiles,
-                pages: pages.of(chapter.id),
+                pages: pages,
+                siteProvider: siteProvider,
+                onVerifySite: onVerifySite,
                 settings: _settings,
                 initialSpot: _resumeSpot(chapter.id, files.length),
                 controlsVisible: _controlsVisible,
                 rotationLocked: _rotationLocked,
                 chapterLabel: chapter.label(),
-                chapterNumber: position + 1,
+                chapterNumber: chapterNumber,
                 chapterCount: readable.length,
                 seriesTitle: entry.title,
                 onToggleControls: _toggleControls,
                 onToggleRotation: _toggleRotationLock,
                 onSettings: _saveSettings,
                 onClose: () => Navigator.of(context).pop(),
-                onSpot: (spot, {required turned}) =>
-                    _remember(chapter.id, spot, files.length, turned: turned),
+                onSpot: (spot, {required turned}) {
+                  _remember(chapter.id, spot, files.length, turned: turned);
+                  _streaming?.onPage(chapter.id, page: spot.page, count: files.length, next: next);
+                },
                 onFinished: () => _finish(chapter.id, next?.id),
                 onNext: next == null ? null : () => _go(next.id),
                 onPrevious: previous == null ? null : () => _go(previous.id),
@@ -437,9 +562,6 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
             ],
           ),
         );
-      },
-    );
-  }
 
   /// Un capitolo può stare nell'indice e non sul telefono: gli indici pesano
   /// qualche centinaio di kilobyte e arrivano per primi, le tavole sono
@@ -448,9 +570,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
   Future<bool> _arrived(String chapterId, String first) {
     if (_checked != chapterId) {
       _checked = chapterId;
-      // Un capitolo di Drive c'è per definizione: le tavole arrivano mentre
-      // si legge, ed è il loro segnaposto a dirlo.
-      _arrival = isRemote(first) ? Future.value(true) : File(first).exists();
+      _arrival = pagesArrived(first);
     }
     return _arrival!;
   }
@@ -696,6 +816,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
   }
 
   void _go(String chapterId) {
+    unawaited(_streaming?.leave(_chapterId, to: chapterId).catchError((Object _) {}));
     _flushProgress();
     _progressTimer?.cancel();
     _pending = null;
@@ -790,9 +911,12 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
 }
 
 class _ReaderMessage extends StatelessWidget {
-  const _ReaderMessage(this.message);
+  const _ReaderMessage(this.message, {this.onVerify});
 
   final String message;
+
+  /// La verifica del sito, se è lei che ha fermato il capitolo.
+  final Future<void> Function()? onVerify;
 
   @override
   Widget build(BuildContext context) => Scaffold(
@@ -801,10 +925,24 @@ class _ReaderMessage extends StatelessWidget {
         body: Padding(
           padding: const EdgeInsets.all(32),
           child: Center(
-            child: Text(
-              message,
-              textAlign: TextAlign.center,
-              style: KagamiType.body(14, color: Colors.white70),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  message,
+                  textAlign: TextAlign.center,
+                  style: KagamiType.body(14, color: Colors.white70),
+                ),
+                if (onVerify case final verify?) ...[
+                  const SizedBox(height: 14),
+                  KRetryButton(
+                    label: context.l10n.archiveImportVerify,
+                    icon: LucideIcons.shieldCheck,
+                    foreground: Colors.white70,
+                    onPressed: verify,
+                  ),
+                ],
+              ],
             ),
           ),
         ),
@@ -818,6 +956,8 @@ class _ChapterView extends StatefulWidget {
     required this.tiles,
     required this.pages,
     required this.settings,
+    this.siteProvider,
+    this.onVerifySite,
     required this.initialSpot,
     required this.controlsVisible,
     required this.rotationLocked,
@@ -845,6 +985,13 @@ class _ChapterView extends StatefulWidget {
   /// Le tessere di ogni tavola, vuote dove non ce ne sono.
   final List<List<String>> tiles;
   final List<PageEntry> pages;
+
+  /// Il sito delle tavole `site:`, per dire il suo nome sopra un suo errore.
+  final site.Provider? siteProvider;
+
+  /// Apre la verifica anti-bot del sito, se ne ha una: il gesto sotto una
+  /// tavola che il sito ha rifiutato per quello.
+  final Future<void> Function()? onVerifySite;
   final ReaderSettings settings;
 
   /// Da dove riprendere: la tavola e quanto se n'era già scorso.
@@ -910,6 +1057,9 @@ class _ChapterViewState extends State<_ChapterView>
       ValueNotifier(const ReadingSpot(0, 0));
   final ValueNotifier<bool> _atTop = ValueNotifier(true);
 
+  /// Quale fascia senza rete porta l'avviso: una sola, la prima.
+  final OfflineRegistry _offline = OfflineRegistry();
+
   ScrollController? _scroll;
   PageController? _pager;
   Ticker? _autoScroll;
@@ -946,6 +1096,7 @@ class _ChapterViewState extends State<_ChapterView>
     _pager?.dispose();
     _spot.dispose();
     _atTop.dispose();
+    _offline.dispose();
     super.dispose();
   }
 
@@ -1362,8 +1513,13 @@ class _ChapterViewState extends State<_ChapterView>
                 placeholder:
                     band.index == 0 ? const _PageWaiting() : const SizedBox(),
                 errorBuilder: (context, error) => isNetworkFailure(error)
-                    ? _OfflinePage(first: band.index == 0)
-                    : _pageProblem(path),
+                    ? OfflineSlot(
+                        key: ValueKey(position),
+                        position: position,
+                        registry: _offline,
+                        child: const _OfflinePage(),
+                      )
+                    : _pageProblem(path, error),
               ),
             );
           },
@@ -1419,8 +1575,8 @@ class _ChapterViewState extends State<_ChapterView>
                     alignment: Alignment.center,
                     placeholder: const _PageWaiting(),
                     errorBuilder: (context, error) => isNetworkFailure(error)
-                        ? const _OfflinePage(first: true, centered: true)
-                        : _pageProblem(widget.files[index]),
+                        ? const _OfflinePage(centered: true)
+                        : _pageProblem(widget.files[index], error),
                   ),
                 ),
             ],
@@ -1444,8 +1600,11 @@ class _ChapterViewState extends State<_ChapterView>
   /// Perché la tavola non c'è, quando non c'è: distinguere il file che non è
   /// ancora arrivato da quello che non si è potuto aprire è l'unica cosa che
   /// l'utente possa usare per capire a chi chiedere.
-  Widget _pageProblem(String path) => _MissingPage(
-        isRemote(path)
+  Widget _pageProblem(String path, Object error) => _MissingPage(
+        onVerify: isSiteAddress(path) && error is CloudflareChallenge ? widget.onVerifySite : null,
+        isSiteAddress(path)
+            ? siteProblemText(error, provider: widget.siteProvider)
+            : isRemote(path)
             ? context.l10n.readerPageNotFromDrive
             : File(path).existsSync()
                 ? context.l10n.readerPageUnreadable
@@ -1460,27 +1619,15 @@ class _ChapterViewState extends State<_ChapterView>
 /// delle fasce le riprova e al posto dell'avviso ricompare l'attesa. Il
 /// pulsante serve a chi non vuole aspettare il prossimo tentativo.
 class _OfflinePage extends StatelessWidget {
-  const _OfflinePage({this.first = true, this.centered = false});
+  const _OfflinePage({this.centered = false});
 
-  /// Solo la prima fascia di una tavola lo dice per intero: su una tavola di
-  /// webtoon alta dieci schermate, dieci avvisi uguali sarebbero rumore.
-  final bool first;
   final bool centered;
 
   @override
   Widget build(BuildContext context) {
     const muted = Colors.white54;
-    if (!first) {
-      return const Align(
-        alignment: Alignment.topCenter,
-        child: Padding(
-          padding: EdgeInsets.only(top: 56),
-          child: Icon(LucideIcons.cloudOff, size: 18, color: Colors.white24),
-        ),
-      );
-    }
     final notice = Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 48),
+      padding: EdgeInsets.fromLTRB(32, centered ? 48 : 16, 32, 48),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -1502,15 +1649,10 @@ class _OfflinePage extends StatelessWidget {
             style: TextStyle(color: muted, fontSize: 12),
           ),
           const SizedBox(height: 10),
-          TextButton.icon(
-            onPressed: () async {
-              if (await NetworkMonitor.instance.check()) {
-                PageBandCache.instance.retryFailed();
-              }
-            },
-            icon: const Icon(LucideIcons.refreshCw, size: 15),
-            label: Text(context.l10n.readerRetryNow),
-            style: TextButton.styleFrom(foregroundColor: Colors.white70),
+          KRetryButton(
+            label: context.l10n.readerRetryNow,
+            foreground: Colors.white70,
+            onPressed: () => retryOffline(context, () async => PageBandCache.instance.retryFailed()),
           ),
         ],
       ),
@@ -1647,9 +1789,12 @@ class _PageWaiting extends StatelessWidget {
 /// leggibile per il resto, e il motivo dice se manca il file — la
 /// sincronizzazione può essere a metà — o se il file c'è e non si apre.
 class _MissingPage extends StatelessWidget {
-  const _MissingPage(this.reason);
+  const _MissingPage(this.reason, {this.onVerify});
 
   final String reason;
+
+  /// La verifica del sito, se è lei che manca: una volta sola, a un tocco.
+  final Future<void> Function()? onVerify;
 
   @override
   Widget build(BuildContext context) => Center(
@@ -1665,6 +1810,15 @@ class _MissingPage extends StatelessWidget {
                 textAlign: TextAlign.center,
                 style: const TextStyle(color: Colors.white38, fontSize: 12),
               ),
+              if (onVerify case final verify?) ...[
+                const SizedBox(height: 10),
+                KRetryButton(
+                  label: context.l10n.archiveImportVerify,
+                  icon: LucideIcons.shieldCheck,
+                  foreground: Colors.white70,
+                  onPressed: verify,
+                ),
+              ],
             ],
           ),
         ),

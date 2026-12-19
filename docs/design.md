@@ -70,6 +70,14 @@ chiedere ai filtri.
 Selezione multipla: le azioni della scheda — letti, da leggere, stato,
 preferiti, raccolte — applicate a venti serie insieme.
 
+Anteprima rapida (`series_preview.dart`): nella home e in una raccolta il tocco
+lungo su una serie apre una finestra al centro, sopra la schermata appena
+sfocata, con copertina, stato, voto, letti sul totale, ultimo capitolo uscito e
+arrivi, e i gesti di tutti i giorni — riprendi, stato, voto, raccolte, scarica
+il prossimo, apri la scheda — con le stesse funzioni della scheda. Un tocco
+fuori la chiude. Nella griglia della libreria il tocco lungo resta della
+selezione multipla: lì il gesto serve a mettere a posto tante serie insieme.
+
 ### Capitoli nuovi e notifiche
 
 MangaArchive controlla ogni giorno le serie in corso e scarica i capitoli
@@ -303,8 +311,10 @@ selezionati: archivia solo quei capitoli, senza la pagina di scelta. La pagina
 della serie si legge dal sito una volta sola per apertura della scheda, e finché
 il lavoro è in coda o in corso (sul telefono o sul server) l'icona è un
 indicatore. Senza rete o con il sito che non risponde si vede il messaggio
-dell'errore, e non succede altro. I capitoli non scaricati non si aprono nel
-lettore.
+dell'errore, e non succede altro. Un capitolo non scaricato che il sito offre si
+legge comunque dal sito, in streaming (`docs/lettore.md`, «Lettura dal sito»);
+se è già intero nella cache dello streaming ha un'icona «in cache», diversa da
+«scaricato», e si apre anche senza rete.
 
 I capitoli si cercano, si filtrano (solo da leggere, solo scaricati) e si
 selezionano in blocco. Generi e tag sono toccabili e aprono la libreria già
@@ -365,14 +375,17 @@ il rovescio della scheda: lì si guarda una serie e si cerca il capitolo, qui si
 guarda il tempo e si ritrova la serie. Esiste anche una lettura in incognito,
 che non registra nulla.
 
-Gli *aggiornamenti* sono le serie cominciate con capitoli da leggere dopo
-l'ultimo letto (per una scheda, quelli usciti sul sito), e solo se sono pochi:
-chi ha appena scaricato cento capitoli, o è fermo al decimo di cento, ha una
-serie da leggere, non un aggiornamento. Il tetto (10 di partenza) e quante
-serie si vedono prima di «Altro» (5) si scelgono in Impostazioni → Libreria
-(`HomeUpdatesSettings`, impostazione `home.updates`, quindi nel backup). Il
-conto è quello degli archiviati non letti, senza leggere l'indice di ogni
-serie: per chi legge in ordine coincide coi capitoli dopo l'ultimo letto.
+Gli *aggiornamenti* sono le serie con un **arrivo recente** — lo stesso di
+«Novità» (`SeriesSignals.isNew`: capitoli arrivati dopo l'ultima apertura
+della scheda; MALF li conta e non li data, quindi non c'è una finestra in
+giorni) — e dove l'utente ha letto tutto prima, o ha lasciato non letti al più
+gli ultimi 5 (`HomeUpdatesSettings.maxPending`, 5 di partenza, scelto in
+Impostazioni → Libreria; impostazione `home.updates`, quindi nel backup). I non
+letti devono stare tutti in coda: uno non letto con letti dopo (`unreadGap`) la
+esclude. Chi ha appena scaricato cento capitoli, o è fermo al decimo di cento,
+ha una serie da leggere, non un aggiornamento. Il buco si vede solo con
+l'indice della serie (`SeriesSignals.of` con `chapters`, oggi caricato per le
+serie archiviate a metà); senza, si suppone che si legga in ordine.
 
 ### Statistiche
 

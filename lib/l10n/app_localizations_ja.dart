@@ -5580,4 +5580,56 @@ class AppLocalizationsJa extends AppLocalizations {
   String sitesCatalogChecked(String when) {
     return '最終確認: $when';
   }
+
+  @override
+  String get networkStillOffline => 'まだ接続できません。ネットワークが戻りしだい自動で再試行します。';
+
+  @override
+  String get seriesChapterCachedOffline => 'キャッシュ済み：オフラインでも開けます';
+
+  @override
+  String get settingsStreamCacheTitle => 'サイトから読む際のキャッシュ';
+
+  @override
+  String settingsStreamCacheNote(String limit) {
+    return 'サイトから読んだページは最大 $limit まで保存され、超えると最も前に開いた章から削除されます';
+  }
+
+  @override
+  String get settingsStreamPrefetchTitle => 'モバイルデータでも先読みする';
+
+  @override
+  String get settingsStreamPrefetchNote =>
+      '現在アプリはWi-Fiとモバイルデータを区別できず、次の章を常に先読みします。区別できるようになった時点でこの設定が有効になります';
+
+  @override
+  String get previewOpenSeries => '詳細を開く';
+
+  @override
+  String previewProgress(int read, int total) {
+    return '$total話中$read話を読了';
+  }
+
+  @override
+  String previewNewChapters(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '新着$count話',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get previewDownloadNext => '次の話をダウンロード';
+
+  @override
+  String previewLatestChapter(String number) {
+    return '最新: 第$number話';
+  }
+
+  @override
+  String previewResume(String chapter) {
+    return '続きを読む · $chapter';
+  }
 }

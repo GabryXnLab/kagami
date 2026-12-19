@@ -6,6 +6,7 @@
 /// motivo per cui la scheda si apre.
 library;
 
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -24,6 +25,7 @@ import '../data/downloads.dart';
 import '../data/library.dart';
 import '../data/library_view.dart';
 import '../data/read_ahead.dart' show readAheadWindow, unreadUnavailable;
+import '../data/site_stream.dart' show SiteChapterStore;
 import '../data/site_switch.dart';
 import '../data/user_sites.dart' show siteOfKey;
 import '../format/malf.dart';
@@ -31,6 +33,7 @@ import '../format/reading.dart';
 import '../l10n.dart';
 import '../providers.dart';
 import '../providers_sources.dart' show downloadOriginProvider;
+import '../providers_stream.dart';
 import 'archive_flow.dart';
 import 'archive_screen.dart' show ArchiveScreen;
 import 'series_archive_own.dart';
@@ -41,6 +44,7 @@ import 'elsewhere_section.dart';
 import 'library_screen.dart' show seriesRoute;
 import 'provider_switch.dart';
 import 'reader_screen.dart';
+import 'reader_stream.dart' show StreamSource;
 import 'social_posts.dart' show SeriesSocialAction;
 import 'theme.dart';
 import 'widgets/cleanup_sheet.dart';
@@ -240,6 +244,18 @@ class _SeriesScreenState extends ConsumerState<SeriesScreen> {
             for (final chapter in chapters)
               if (!chapter.isReadable && sources?.originOf(chapter.id) == null) chapter.id,
           };
+    // Fra questi, quelli già interi nella cache dello streaming: letti dal
+    // disco una volta (provider), non a ogni ricostruzione di una riga.
+    final cached = siteSource == null || missing.isEmpty
+        ? const <String>{}
+        : ref
+                .watch(streamCachedChaptersProvider(streamCachedKey(
+                  site.resolveLink(siteSource).provider.id,
+                  widget.seriesKey.substring(widget.seriesKey.indexOf(':') + 1),
+                  missing,
+                )))
+                .value ??
+            const <String>{};
     final queued = siteSource == null
         ? const <String>{}
         : ref
@@ -279,7 +295,7 @@ class _SeriesScreenState extends ConsumerState<SeriesScreen> {
                         : _Resume(
                             signals: signals,
                             next: next,
-                            onOpen: _open,
+                            onOpen: (chapterId) => _open(chapterId, siteSource),
                             waiting: waiting.length,
                             fetching: waiting.any(queued.contains),
                             onFetch: toFetch.isEmpty || _siteBusy
@@ -444,6 +460,7 @@ class _SeriesScreenState extends ConsumerState<SeriesScreen> {
                         ? () => _downloadFromSite(siteSource!, [chapter.id])
                         : null,
                     siteQueued: queued.contains(chapter.id),
+                    cachedOffline: cached.contains(chapter.id),
                     onCancelDownload: download == null
                         ? null
                         : () => ref
@@ -456,8 +473,8 @@ class _SeriesScreenState extends ConsumerState<SeriesScreen> {
                     onTap: () {
                       if (_selected.isNotEmpty) {
                         _toggleSelected(chapter.id);
-                      } else if (chapter.isReadable) {
-                        _open(chapter.id);
+                      } else if (chapter.isReadable || missing.contains(chapter.id)) {
+                        _open(chapter.id, siteSource);
                       }
                     },
                     onToggleRead: () =>
@@ -895,11 +912,37 @@ class _SeriesScreenState extends ConsumerState<SeriesScreen> {
     await downloadChapters(context, ref, widget.seriesKey, ids);
   }
 
-  void _open(String chapterId) => openReader(
-        context,
-        seriesKey: widget.seriesKey,
-        chapterId: chapterId,
-      );
+  /// Con il sito della serie ([source]) il lettore va fra tutti i capitoli,
+  /// anche aperto da uno scaricato: quelli non scaricati li legge dal sito,
+  /// e la pagina della serie la chiede solo se serve.
+  void _open(String chapterId, String? source) {
+    final store = SiteChapterStore.instance;
+    final link = source == null ? null : site.resolveLink(source);
+    final stream = store == null || link == null ? null : StreamSource(
+      store: store,
+      provider: link.provider,
+      seriesKey: widget.seriesKey,
+      seriesUrl: link.seriesUrl,
+      series: () async {
+        final pending = _inspected ??= inspectArchiveLink(context, source!);
+        try {
+          return await pending;
+        } on Object {
+          if (identical(_inspected, pending)) _inspected = null;
+          rethrow;
+        }
+      },
+    );
+    unawaited(openReader(
+      context,
+      seriesKey: widget.seriesKey,
+      chapterId: chapterId,
+      stream: stream,
+    ).then((_) {
+      // Leggendo il capitolo può essere finito per intero nella cache.
+      if (mounted && stream != null) ref.invalidate(streamCachedChaptersProvider);
+    }));
+  }
 
   /// Segna letto tutto fino al più recente fra i selezionati: è il gesto con
   /// cui si recupera una serie letta altrove senza toccarne cento a uno a uno.
@@ -2625,9 +2668,13 @@ class _ChapterTile extends StatelessWidget {
     this.onCancelDownload,
     this.onDownloadFromSite,
     this.siteQueued = false,
+    this.cachedOffline = false,
   });
 
   final ChapterEntry chapter;
+
+  /// Non scaricato, ma intero nella cache dello streaming: si apre senza rete.
+  final bool cachedOffline;
 
   /// Si legge da Drive: lo dice l'icona accanto al titolo, e il pulsante in
   /// fondo lo porta sul telefono.
@@ -2672,7 +2719,8 @@ class _ChapterTile extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.only(bottom: 6),
       child: KPress(
-        onTap: available || selecting ? onTap : null,
+        // Un capitolo che il sito offre si apre anche non scaricato: in streaming.
+        onTap: available || selecting || onDownloadFromSite != null ? onTap : null,
         onLongPress: onLongPress,
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
@@ -2748,6 +2796,14 @@ class _ChapterTile extends StatelessWidget {
                   label: context.l10n.seriesDownloadToPhone,
                   onTap: onDownload,
                   child: Icon(LucideIcons.download, size: 18, color: muted),
+                ),
+              if (cachedOffline && !selecting)
+                Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: Semantics(
+                    label: context.l10n.seriesChapterCachedOffline,
+                    child: Icon(LucideIcons.hardDriveDownload, size: 18, color: muted),
+                  ),
                 ),
               if (!selecting && siteQueued)
                 _TileAction(

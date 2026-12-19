@@ -5,6 +5,15 @@
 \set ON_ERROR_STOP 1
 BEGIN;
 
+-- Un backend con tabelle in più (la comunità ufficiale, docs/social.md) le prova in un file suo, che
+-- passa due variabili: `altrove`, il file, incluso qui prima della fine nella stessa transazione, e
+-- `altrove_funzioni`, le funzioni SECURITY DEFINER che quel file rivede da sé. Senza, si prova solo questo.
+\if :{?altrove_funzioni}
+\else
+\set altrove_funzioni ''
+\endif
+CREATE TEMP TABLE rls_reviewed AS SELECT unnest(string_to_array(:'altrove_funzioni', ' '))::name AS name;
+
 -- Guardie di struttura (F8.2, T6): ciò che una tabella, una vista o una funzione nuova deve avere
 -- prima ancora di avere un caso suo. Su Supabase e su Hestia ogni oggetto nuovo di public nasce
 -- concesso ad anon (local-shim.sql lo imita): lo schema lo toglie da sé, e qui si vede se l'ha fatto.
@@ -31,9 +40,9 @@ CREATE FUNCTION pg_temp.rls_structure() RETURNS SETOF text LANGUAGE sql AS $$
         'public.kagami_ticket_who(text, text, text)'::regprocedure])
   UNION ALL
   SELECT format('funzione definer non rivista: %s', p.oid::regprocedure) FROM pg_proc p
-    WHERE p.pronamespace = 'public'::regnamespace AND p.prosecdef AND p.proname <> ALL (ARRAY['kagami_me', 'kagami_blocked',
-      'kagami_sees', 'kagami_accepts', 'kagami_quota', 'kagami_comment_author_name', 'kagami_count', 'kagami_unfollow_blocked',
-      'kagami_ticket', 'kagami_ticket_who', 'kagami_follower_name', 'kagami_server_origin'])
+    WHERE p.pronamespace = 'public'::regnamespace AND p.prosecdef AND p.proname <> ALL (ARRAY['kagami_me', 'kagami_quota',
+      'kagami_ticket', 'kagami_ticket_who', 'kagami_server_origin'])
+      AND p.proname NOT IN (SELECT name FROM pg_temp.rls_reviewed)
   UNION ALL
   SELECT format('%s senza search_path vuoto', p.oid::regprocedure) FROM pg_proc p
     WHERE p.pronamespace = 'public'::regnamespace AND p.prosecdef
@@ -42,8 +51,8 @@ CREATE FUNCTION pg_temp.rls_structure() RETURNS SETOF text LANGUAGE sql AS $$
   -- Le funzioni dei trigger non si chiamano a mano: authenticated chiama solo quelle delle regole.
   SELECT format('authenticated esegue %s', p.oid::regprocedure) FROM pg_proc p
     WHERE p.pronamespace = 'public'::regnamespace AND p.prosecdef AND has_function_privilege('authenticated', p.oid, 'EXECUTE')
-      AND p.proname <> ALL (ARRAY['kagami_me', 'kagami_blocked', 'kagami_sees', 'kagami_accepts', 'kagami_ticket',
-        'kagami_server_origin'])
+      AND p.proname <> ALL (ARRAY['kagami_me', 'kagami_ticket', 'kagami_server_origin'])
+      AND p.proname NOT IN (SELECT name FROM pg_temp.rls_reviewed)
   UNION ALL
   SELECT format('vista %s senza security_invoker', c.oid::regclass) FROM pg_class c
     WHERE c.relnamespace = 'public'::regnamespace AND c.relkind = 'v'
@@ -307,22 +316,14 @@ DO $$ BEGIN
 END $$;
 RESET ROLE;
 
--- Il social (0005, docs/social.md). Qualche aiuto, che se ne va col ROLLBACK: chi è chi, chi agisce,
--- e le attese. rls_expect esegue un'istruzione e vuole quel codice d'errore; rls_rows dice quante
--- righe ha toccato; rls_is confronta.
-RESET ROLE;
+-- Chi agisce, per i casi che seguono (anche quelli di un file incluso): chi è chi, chi agisce, e le
+-- attese. rls_expect esegue un'istruzione e vuole quel codice d'errore; rls_rows dice quante righe ha
+-- toccato; rls_is confronta.
 UPDATE auth.users SET email_confirmed_at = now() WHERE id = '00000000-0000-4000-8000-0000000000b0';
 INSERT INTO auth.users (id, email, email_confirmed_at, raw_app_meta_data) VALUES
   ('00000000-0000-4000-8000-0000000000c0', 'carla@example.com', now(), '{"providers": ["google"]}'),
   ('00000000-0000-4000-8000-0000000000e0', 'eva@example.com', now(), '{"providers": ["google"]}'),
   ('00000000-0000-4000-8000-0000000000f0', 'fede@example.com', now(), '{"providers": ["google"]}');
--- Cinquecento lettori in più, per il limite delle persone seguite.
-INSERT INTO auth.users (id, email, email_confirmed_at, raw_app_meta_data)
-  SELECT ('00000000-0000-4000-9000-' || lpad(i::text, 12, '0'))::uuid, 'folla' || i || '@example.com', now(), '{"providers": ["google"]}'
-  FROM generate_series(1, 500) i;
-INSERT INTO public.profiles (id, name, week_id, month_id)
-  SELECT ('00000000-0000-4000-9000-' || lpad(i::text, 12, '0'))::uuid, 'folla ' || i, '2026-W46', '2026-11'
-  FROM generate_series(1, 500) i;
 
 CREATE FUNCTION public.rls_u(who text) RETURNS uuid LANGUAGE sql IMMUTABLE AS $$
   SELECT ('00000000-0000-4000-8000-0000000000' || CASE who
@@ -355,348 +356,6 @@ CREATE FUNCTION public.rls_is(actual bigint, expected bigint, label text) RETURN
 BEGIN
   IF actual IS DISTINCT FROM expected THEN RAISE EXCEPTION '%: % invece di %', label, actual, expected; END IF;
 END $$;
-CREATE FUNCTION public.rls_post(body text) RETURNS uuid LANGUAGE sql SECURITY DEFINER SET search_path = '' AS $$
-  SELECT id FROM public.posts WHERE posts.body = rls_post.body
-$$;
-CREATE FUNCTION public.rls_comment(body text) RETURNS uuid LANGUAGE sql SECURITY DEFINER SET search_path = '' AS $$
-  SELECT id FROM public.comments WHERE comments.body = rls_comment.body
-$$;
-
--- anon non legge e non scrive niente del social.
-SET LOCAL ROLE anon;
-DO $$ BEGIN
-  BEGIN
-    PERFORM 1 FROM public.profiles;
-    RAISE EXCEPTION 'anon legge i profili';
-  EXCEPTION WHEN insufficient_privilege THEN NULL;
-  END;
-END $$;
-RESET ROLE;
-
--- Ognuno scrive il suo profilo e un post; nessuno scrive quello di un altro.
--- alice: tutti la vedono, nessuno le scrive. bob: chi segue lui. carla: a vicenda. dario: tutti.
-SELECT rls_as('alice');
-INSERT INTO public.profiles (id, name, audience, messages, week_id, month_id, totals, streak)
-  VALUES (rls_u('alice'), 'Alice', 'everyone', 'nobody', '2026-W46', '2026-11', '{"chapters": 120}', '{"current": 3, "longest": 9}');
-INSERT INTO public.posts (author, body) VALUES (rls_u('alice'), 'di alice');
-SELECT rls_expect($q$INSERT INTO public.profiles (id, name, week_id, month_id) VALUES (rls_u('bob'), 'Finto', '2026-W46', '2026-11')$q$,
-  '42501', 'alice ha scritto il profilo di bob');
-SELECT rls_is((SELECT total_chapters FROM public.profiles WHERE id = rls_u('alice')), 120, 'colonna generata total_chapters');
-SELECT rls_is((SELECT streak_current FROM public.profiles WHERE id = rls_u('alice')), 3, 'colonna generata streak_current');
-SELECT rls_expect($q$UPDATE public.profiles SET updated_at = '2000-01-01'$q$, '42501', 'updated_at scritto dall''app');
-SELECT rls_as('bob');
-INSERT INTO public.profiles (id, name, audience, messages, week_id, month_id)
-  VALUES (rls_u('bob'), 'Bob', 'following', 'following', '2026-W46', '2026-11');
-INSERT INTO public.posts (author, body) VALUES (rls_u('bob'), 'di bob');
-SELECT rls_as('carla');
-INSERT INTO public.profiles (id, name, audience, messages, week_id, month_id)
-  VALUES (rls_u('carla'), 'Carla', 'mutual', 'mutual', '2026-W46', '2026-11');
-INSERT INTO public.posts (author, body) VALUES (rls_u('carla'), 'di carla');
-SELECT rls_as('dario');
-INSERT INTO public.profiles (id, name, audience, messages, week_id, month_id)
-  VALUES (rls_u('dario'), 'Dario', 'everyone', 'everyone', '2026-W46', '2026-11');
-INSERT INTO public.posts (author, body) VALUES (rls_u('dario'), 'di dario');
-SELECT rls_as('fede');
-INSERT INTO public.profiles (id, name, week_id, month_id) VALUES (rls_u('fede'), 'Fede', '2026-W46', '2026-11');
-SELECT rls_as('bob');
-SELECT rls_is(rls_rows($q$UPDATE public.profiles SET name = 'Rubato' WHERE id = rls_u('alice')$q$), 0, 'bob ha cambiato il profilo di alice');
-SELECT rls_is(rls_rows($q$DELETE FROM public.profiles WHERE id = rls_u('alice')$q$), 0, 'bob ha tolto il profilo di alice');
-
--- Chi non ha un profilo non legge nessuna tabella del social, e senza profilo non scrive.
-SELECT rls_as('eva');
-SELECT rls_is((SELECT count(*) FROM public.profiles), 0, 'eva senza profilo vede profili');
-SELECT rls_is((SELECT count(*) FROM public.posts), 0, 'eva senza profilo vede post');
-SELECT rls_is((SELECT count(*) FROM public.following_posts), 0, 'eva senza profilo vede il seguito');
-SELECT rls_is((SELECT count(*) FROM public.follows), 0, 'eva senza profilo vede legami');
-SELECT rls_is((SELECT count(*) FROM public.blocks), 0, 'eva senza profilo vede blocchi');
-SELECT rls_is((SELECT count(*) FROM public.comments), 0, 'eva senza profilo vede commenti');
-SELECT rls_is((SELECT count(*) FROM public.likes), 0, 'eva senza profilo vede mi piace');
-SELECT rls_is((SELECT count(*) FROM public.messages), 0, 'eva senza profilo vede messaggi');
-SELECT rls_expect($q$SELECT 1 FROM public.reports$q$, '42501', 'eva legge le segnalazioni');
-SELECT rls_expect($q$INSERT INTO public.blocks (blocker, blocked) VALUES (rls_u('eva'), rls_u('alice'))$q$, '42501', 'eva senza profilo blocca');
-SELECT rls_expect($q$INSERT INTO public.reports (reporter, target, target_user, reason) VALUES (rls_u('eva'), 'user', rls_u('alice'), 'spam')$q$,
-  '42501', 'eva senza profilo segnala');
-SELECT rls_expect($q$INSERT INTO public.posts (author, body) VALUES (rls_u('eva'), 'ciao')$q$, '23503', 'eva senza profilo pubblica');
-
--- Il profilo senza email verificata non nasce.
-RESET ROLE;
-UPDATE auth.users SET email_confirmed_at = NULL WHERE id = rls_u('eva');
-SELECT rls_as('eva');
-SELECT rls_expect($q$INSERT INTO public.profiles (id, name, week_id, month_id) VALUES (rls_u('eva'), 'Eva', '2026-W46', '2026-11')$q$,
-  '42501', 'profilo senza email verificata');
-
--- everyone: lo vede chiunque abbia il profilo.
-SELECT rls_as('bob');
-SELECT rls_is((SELECT count(*) FROM public.profiles WHERE id = rls_u('alice')), 1, 'bob non vede alice (everyone)');
-SELECT rls_is((SELECT count(*) FROM public.posts WHERE author = rls_u('alice')), 1, 'bob non vede il post di alice');
-
--- following: serve che il proprietario segua chi guarda; il verso opposto non basta.
-SELECT rls_as('alice');
-SELECT rls_is((SELECT count(*) FROM public.profiles WHERE id = rls_u('bob')), 0, 'alice vede bob senza legami');
-INSERT INTO public.follows (follower, followee, follower_name) VALUES (rls_u('alice'), rls_u('bob'), 'Alice');
-SELECT rls_is((SELECT count(*) FROM public.profiles WHERE id = rls_u('bob')), 0, 'alice vede bob seguendolo lei (following)');
-SELECT rls_as('bob');
-SELECT rls_is((SELECT count(*) FROM public.follows WHERE follower = rls_u('alice') AND follower_name = 'Alice'), 1,
-  'bob non sa che alice lo segue');
-INSERT INTO public.follows (follower, followee, follower_name) VALUES (rls_u('bob'), rls_u('alice'), 'Falso Nome');
-SELECT rls_is((SELECT count(*) FROM public.follows WHERE follower = rls_u('bob') AND followee = rls_u('alice') AND follower_name = 'Bob'), 1, 'bob firma il legame con un altro nome');
-UPDATE public.follows SET follower_name = 'Altro Nome' WHERE follower = rls_u('bob') AND followee = rls_u('alice');
-SELECT rls_is((SELECT count(*) FROM public.follows WHERE follower = rls_u('bob') AND followee = rls_u('alice') AND follower_name = 'Bob'), 1, 'bob rinomina il legame a mano');
-SELECT rls_as('alice');
-SELECT rls_is((SELECT count(*) FROM public.profiles WHERE id = rls_u('bob')), 1, 'alice non vede bob che la segue (following)');
-SELECT rls_is((SELECT count(*) FROM public.posts WHERE author = rls_u('bob')), 1, 'alice non vede il post di bob');
-SELECT rls_is((SELECT count(*) FROM public.following_posts), 1, 'il seguito di alice non è il post di bob');
-SELECT rls_as('dario');
-SELECT rls_is((SELECT count(*) FROM public.follows), 0, 'dario vede i legami degli altri');
-
--- mutual: servono i due versi; ognuno da solo non basta.
-SELECT rls_as('carla');
-INSERT INTO public.follows (follower, followee, follower_name) VALUES (rls_u('carla'), rls_u('dario'), 'Carla');
-SELECT rls_as('dario');
-SELECT rls_is((SELECT count(*) FROM public.profiles WHERE id = rls_u('carla')), 0, 'dario vede carla seguito solo da lei (mutual)');
-SELECT rls_as('alice');
-INSERT INTO public.follows (follower, followee, follower_name) VALUES (rls_u('alice'), rls_u('carla'), 'Alice');
-SELECT rls_is((SELECT count(*) FROM public.profiles WHERE id = rls_u('carla')), 0, 'alice vede carla seguendola solo lei (mutual)');
-SELECT rls_as('dario');
-INSERT INTO public.follows (follower, followee, follower_name) VALUES (rls_u('dario'), rls_u('carla'), 'Dario');
-SELECT rls_is((SELECT count(*) FROM public.profiles WHERE id = rls_u('carla')), 1, 'dario non vede carla a vicenda (mutual)');
-SELECT rls_is((SELECT count(*) FROM public.posts WHERE author = rls_u('carla')), 1, 'dario non vede il post di carla');
--- Il legame si rinomina, ma solo da chi segue, e solo il nome.
-SELECT rls_is(rls_rows($q$UPDATE public.follows SET follower_name = 'Dario Bis' WHERE follower = rls_u('dario')$q$), 1, 'dario non rinomina il suo legame');
-SELECT rls_is(rls_rows($q$UPDATE public.follows SET follower_name = 'Rubato' WHERE follower = rls_u('carla')$q$), 0, 'dario ha rinominato il legame di carla');
-SELECT rls_expect($q$UPDATE public.follows SET followee = rls_u('alice') WHERE follower = rls_u('dario')$q$, '42501', 'un legame ha cambiato persona');
-
--- Nessuno scrive a nome di un altro.
-SELECT rls_as('bob');
-SELECT rls_expect($q$INSERT INTO public.posts (author, body) VALUES (rls_u('alice'), 'finto')$q$, '42501', 'post a nome di alice');
-SELECT rls_expect($q$INSERT INTO public.comments (post, author, body) VALUES (rls_post('di alice'), rls_u('alice'), 'finto')$q$,
-  '42501', 'commento a nome di alice');
-SELECT rls_expect($q$INSERT INTO public.likes (uid, post) VALUES (rls_u('alice'), rls_post('di alice'))$q$, '42501', 'mi piace a nome di alice');
-SELECT rls_expect($q$INSERT INTO public.messages (sender, recipient, body) VALUES (rls_u('dario'), rls_u('alice'), 'finto')$q$,
-  '42501', 'messaggio a nome di dario');
-SELECT rls_expect($q$INSERT INTO public.reports (reporter, target, target_user, reason) VALUES (rls_u('dario'), 'user', rls_u('alice'), 'spam')$q$,
-  '42501', 'segnalazione a nome di dario');
-SELECT rls_expect($q$INSERT INTO public.follows (follower, followee, follower_name) VALUES (rls_u('dario'), rls_u('alice'), 'Dario')$q$,
-  '42501', 'legame a nome di dario');
-SELECT rls_expect($q$INSERT INTO public.blocks (blocker, blocked) VALUES (rls_u('dario'), rls_u('alice'))$q$, '42501', 'blocco a nome di dario');
-
--- Commenti e mi piace; i contatori li tiene il backend e non si scrivono a mano.
-INSERT INTO public.comments (post, author, body) VALUES (rls_post('di alice'), rls_u('bob'), 'bob su alice');
-INSERT INTO public.likes (uid, post) VALUES (rls_u('bob'), rls_post('di alice'));
-SELECT rls_expect($q$INSERT INTO public.likes (uid, post) VALUES (rls_u('bob'), rls_post('di carla'))$q$, '42501', 'mi piace su un post che non vede');
-SELECT rls_expect($q$INSERT INTO public.comments (post, author, body) VALUES (rls_post('di carla'), rls_u('bob'), 'x')$q$,
-  '42501', 'commento su un post che non vede');
-SELECT rls_expect($q$INSERT INTO public.likes (uid, post) VALUES (rls_u('bob'), rls_post('di alice'))$q$, '23505', 'due mi piace sullo stesso post');
-SELECT rls_expect($q$UPDATE public.posts SET likes = 99$q$, '42501', 'contatore dei mi piace scritto a mano');
-SELECT rls_expect($q$UPDATE public.posts SET body = 'cambiato' WHERE author = rls_u('bob')$q$, '42501', 'un post è stato modificato');
-SELECT rls_expect($q$INSERT INTO public.posts (author, body, likes) VALUES (rls_u('bob'), 'gonfio', 50)$q$, '42501', 'post nato con dei mi piace');
-SELECT rls_expect($q$INSERT INTO public.comments (post, author, body, flags) VALUES (rls_post('di alice'), rls_u('bob'), 'x', 0)$q$,
-  '42501', 'commento nato coi contatori');
-SELECT rls_expect($q$UPDATE public.comments SET likes = 9$q$, '42501', 'contatore dei commenti scritto a mano');
-SELECT rls_as('carla');
-INSERT INTO public.comments (post, author, body) VALUES (rls_post('di alice'), rls_u('carla'), 'carla su alice');
-SELECT rls_as('dario');
-INSERT INTO public.comments (post, author, body) VALUES (rls_post('di alice'), rls_u('dario'), 'dario su alice');
-INSERT INTO public.comments (post, author, parent, body)
-  VALUES (rls_post('di alice'), rls_u('dario'), rls_comment('bob su alice'), 'dario risponde a bob');
-SELECT rls_expect($q$INSERT INTO public.comments (post, author, parent, body)
-  VALUES (rls_post('di dario'), rls_u('dario'), rls_comment('bob su alice'), 'risposta sul post sbagliato')$q$,
-  '23503', 'risposta a un commento di un altro post');
-INSERT INTO public.likes (uid, comment) VALUES (rls_u('dario'), rls_comment('bob su alice'));
--- Il padrone del post toglie un commento altrui; un terzo no.
-SELECT rls_is(rls_rows($q$DELETE FROM public.comments WHERE body = 'bob su alice'$q$), 0, 'un terzo ha tolto il commento di bob');
-SELECT rls_as('alice');
-SELECT rls_is(rls_rows($q$DELETE FROM public.comments WHERE body = 'carla su alice'$q$), 1, 'alice non toglie un commento sotto il suo post');
-RESET ROLE;
-SELECT rls_is((SELECT likes FROM public.posts WHERE body = 'di alice'), 1, 'mi piace del post');
-SELECT rls_is((SELECT comments FROM public.posts WHERE body = 'di alice'), 3, 'commenti del post');
-SELECT rls_is((SELECT likes FROM public.comments WHERE body = 'bob su alice'), 1, 'mi piace del commento');
--- Il soprannome sul commento (0006): lo mette il backend, lo vede chi vede il post anche col profilo chiuso.
-SELECT rls_as('carla');
-SELECT rls_expect($q$INSERT INTO public.comments (post, author, author_name, body) VALUES (rls_post('di alice'), rls_u('carla'), 'Alice', 'x')$q$,
-  '42501', 'commento firmato col nome di un altro');
-INSERT INTO public.comments (post, author, body) VALUES (rls_post('di alice'), rls_u('carla'), 'carla parla piano');
-UPDATE public.profiles SET name = 'Carla Bis' WHERE id = rls_u('carla');
-SELECT rls_as('alice');
-SELECT rls_is((SELECT count(*) FROM public.profiles WHERE id = rls_u('carla')), 0, 'alice vede il profilo di carla (mutual)');
-SELECT rls_is((SELECT count(*) FROM public.comments WHERE body = 'carla parla piano' AND author_name = 'Carla'), 1,
-  'il commento di carla senza il soprannome di quando l''ha scritto');
-SELECT rls_as('carla');
-UPDATE public.profiles SET name = 'Carla' WHERE id = rls_u('carla');
-RESET ROLE;
-
--- Messaggi. dario accetta tutti, bob chi segue lui, alice nessuno.
-SELECT rls_as('dario');
-SELECT rls_expect($q$INSERT INTO public.messages (sender, recipient, body) VALUES (rls_u('dario'), rls_u('bob'), 'ciao')$q$,
-  '42501', 'messaggio a bob, che non segue dario');
-SELECT rls_as('bob');
-INSERT INTO public.messages (sender, recipient, body) VALUES (rls_u('bob'), rls_u('dario'), 'ciao dario');
-SELECT rls_as('dario');
-INSERT INTO public.messages (sender, recipient, body) VALUES (rls_u('dario'), rls_u('bob'), 'ciao bob');
-SELECT rls_as('alice');
-INSERT INTO public.messages (sender, recipient, body) VALUES (rls_u('alice'), rls_u('bob'), 'ciao, ti seguo');
-SELECT rls_as('bob');
--- La proroga: passa solo con la riga drive_shares giusta, una al giorno per condivisione.
-SELECT rls_expect($q$INSERT INTO public.messages (sender, recipient, body) VALUES (rls_u('bob'), rls_u('carla'), 'ciao')$q$,
-  '42501', 'messaggio a carla, che accetta solo a vicenda');
-INSERT INTO public.messages (sender, recipient, kind, body, share)
-  VALUES (rls_u('bob'), rls_u('alice'), 'extension', 'più tempo?', 'f42188cff73586c2b9189aaaa391be9d');
-SELECT rls_expect($q$INSERT INTO public.messages (sender, recipient, kind, body, share)
-  VALUES (rls_u('bob'), rls_u('alice'), 'extension', 'ancora?', 'f42188cff73586c2b9189aaaa391be9d')$q$,
-  '42501', 'due richieste di proroga in un giorno');
-SELECT rls_expect($q$INSERT INTO public.messages (sender, recipient, kind, body, share)
-  VALUES (rls_u('bob'), rls_u('alice'), 'extension', 'e questa?', '07963953f9554bc9d9375dde94f95929')$q$,
-  '42501', 'proroga di una condivisione di un altro');
-SELECT rls_expect($q$INSERT INTO public.messages (sender, recipient, kind, body, share)
-  VALUES (rls_u('bob'), rls_u('dario'), 'extension', 'a chi?', 'f42188cff73586c2b9189aaaa391be9d')$q$,
-  '42501', 'proroga chiesta a chi non condivide');
-SELECT rls_as('carla');
-SELECT rls_expect($q$INSERT INTO public.messages (sender, recipient, kind, body, share)
-  VALUES (rls_u('carla'), rls_u('alice'), 'extension', 'anche a me', 'f42188cff73586c2b9189aaaa391be9d')$q$,
-  '42501', 'proroga di una condivisione che non si riceve');
-SELECT rls_is((SELECT count(*) FROM public.messages), 0, 'carla legge i messaggi degli altri');
--- read_at lo scrive solo il destinatario, e del messaggio nient'altro.
-SELECT rls_as('bob');
-SELECT rls_is(rls_rows($q$UPDATE public.messages SET read_at = now() WHERE body = 'ciao dario'$q$), 0, 'il mittente ha segnato letto');
-SELECT rls_as('dario');
-SELECT rls_is(rls_rows($q$UPDATE public.messages SET read_at = now() WHERE body = 'ciao dario'$q$), 1, 'il destinatario non segna letto');
-SELECT rls_expect($q$UPDATE public.messages SET body = 'cambiato' WHERE body = 'ciao dario'$q$, '42501', 'un messaggio è stato riscritto');
-
--- Segnalazioni: si scrivono, non si rileggono, una per persona e oggetto; flags conta le persone.
-SELECT rls_as('bob');
-INSERT INTO public.reports (reporter, target, target_id, target_user, reason, snapshot)
-  VALUES (rls_u('bob'), 'post', rls_post('di alice'), rls_u('alice'), 'spam', 'di alice');
-SELECT rls_expect($q$SELECT 1 FROM public.reports$q$, '42501', 'bob rilegge le segnalazioni');
-SELECT rls_expect($q$INSERT INTO public.reports (reporter, target, target_id, target_user, reason)
-  VALUES (rls_u('bob'), 'post', rls_post('di alice'), rls_u('alice'), 'other')$q$, '23505', 'due segnalazioni sullo stesso post');
-SELECT rls_as('dario');
-INSERT INTO public.reports (reporter, target, target_id, target_user, reason)
-  VALUES (rls_u('dario'), 'post', rls_post('di alice'), rls_u('alice'), 'spoiler');
-INSERT INTO public.reports (reporter, target, target_user, reason) VALUES (rls_u('dario'), 'user', rls_u('alice'), 'harassment');
-SELECT rls_expect($q$INSERT INTO public.reports (reporter, target, target_user, reason)
-  VALUES (rls_u('dario'), 'user', rls_u('alice'), 'spam')$q$, '23505', 'due segnalazioni della stessa persona');
-SELECT rls_expect($q$UPDATE public.posts SET flags = 0$q$, '42501', 'segnalazioni azzerate a mano');
-RESET ROLE;
-SELECT rls_is((SELECT flags FROM public.posts WHERE body = 'di alice'), 2, 'segnalazioni del post');
-
--- 0012: una segnalazione riguarda un oggetto che chi segnala vede e il suo autore vero; il nome sul
--- legame lo mette il backend dal profilo.
-SELECT rls_as('dario');
-INSERT INTO public.comments (post, author, body) VALUES (rls_post('di alice'), rls_u('dario'), 'commento da segnalare');
-SELECT rls_as('bob');
-SELECT rls_expect($q$INSERT INTO public.reports (reporter, target, target_id, target_user, reason)
-  VALUES (rls_u('bob'), 'post', rls_post('di alice'), rls_u('dario'), 'other')$q$, '42501', 'segnalo un post attribuendolo a un altro');
-SELECT rls_expect($q$INSERT INTO public.reports (reporter, target, target_id, target_user, reason)
-  VALUES (rls_u('bob'), 'post', gen_random_uuid(), rls_u('alice'), 'other')$q$, '42501', 'segnalo un post che non esiste');
-SELECT rls_expect($q$INSERT INTO public.reports (reporter, target, target_id, target_user, reason)
-  VALUES (rls_u('bob'), 'comment', (SELECT id FROM public.comments WHERE body = 'commento da segnalare'), rls_u('alice'), 'other')$q$,
-  '42501', 'segnalo un commento attribuendolo a un altro');
-INSERT INTO public.reports (reporter, target, target_id, target_user, reason)
-  VALUES (rls_u('bob'), 'comment', (SELECT id FROM public.comments WHERE body = 'commento da segnalare'), rls_u('dario'), 'other');
-RESET ROLE;
-SELECT rls_is((SELECT flags FROM public.comments WHERE body = 'commento da segnalare'), 1, 'segnalazioni del commento');
-RESET ROLE;
-
--- Il blocco: reciproco, toglie i legami, nasconde profilo, post e commenti, ferma legami e messaggi.
-SELECT rls_as('alice');
-INSERT INTO public.follows (follower, followee, follower_name) VALUES (rls_u('alice'), rls_u('dario'), 'Alice');
-INSERT INTO public.comments (post, author, body) VALUES (rls_post('di dario'), rls_u('alice'), 'alice su dario');
-SELECT rls_as('bob');
-INSERT INTO public.comments (post, author, body) VALUES (rls_post('di dario'), rls_u('bob'), 'bob su dario');
-SELECT rls_as('dario');
-INSERT INTO public.follows (follower, followee, follower_name) VALUES (rls_u('dario'), rls_u('alice'), 'Dario');
-SELECT rls_as('alice');
-INSERT INTO public.blocks (blocker, blocked) VALUES (rls_u('alice'), rls_u('dario'));
-SELECT rls_is((SELECT count(*) FROM public.blocks), 1, 'alice non vede il suo blocco');
-SELECT rls_is((SELECT count(*) FROM public.profiles WHERE id = rls_u('dario')), 0, 'chi blocca vede il bloccato');
-SELECT rls_expect($q$INSERT INTO public.messages (sender, recipient, body) VALUES (rls_u('alice'), rls_u('dario'), 'ciao')$q$,
-  '42501', 'chi blocca scrive al bloccato');
-SELECT rls_as('dario');
-SELECT rls_is((SELECT count(*) FROM public.blocks), 0, 'il bloccato vede il blocco');
-SELECT rls_is((SELECT count(*) FROM public.follows WHERE rls_u('alice') IN (follower, followee)), 0, 'il blocco non ha tolto i legami');
-SELECT rls_is((SELECT count(*) FROM public.profiles WHERE id = rls_u('alice')), 0, 'il bloccato vede il profilo');
-SELECT rls_is((SELECT count(*) FROM public.posts WHERE author = rls_u('alice')), 0, 'il bloccato vede i post');
-SELECT rls_is((SELECT count(*) FROM public.comments WHERE author = rls_u('alice')), 0, 'il bloccato vede i commenti di chi blocca');
-SELECT rls_is((SELECT count(*) FROM public.comments WHERE post = rls_post('di dario')), 1, 'sotto il suo post dario vede altro che bob');
-SELECT rls_expect($q$INSERT INTO public.follows (follower, followee, follower_name) VALUES (rls_u('dario'), rls_u('alice'), 'Dario')$q$,
-  '42501', 'il bloccato segue');
-SELECT rls_expect($q$INSERT INTO public.comments (post, author, body) VALUES (rls_post('di alice'), rls_u('dario'), 'x')$q$,
-  '42501', 'il bloccato commenta');
-SELECT rls_expect($q$INSERT INTO public.likes (uid, post) VALUES (rls_u('dario'), rls_post('di alice'))$q$, '42501', 'il bloccato mette mi piace');
-SELECT rls_as('bob');
-SELECT rls_is((SELECT count(*) FROM public.comments WHERE post = rls_post('di dario')), 2, 'un terzo non vede i commenti di chi si è bloccato');
-
--- Una riga fuori forma è respinta.
-SELECT rls_as('fede');
-SELECT rls_expect($q$UPDATE public.profiles SET name = 'x' WHERE id = rls_u('fede')$q$, '23514', 'nome di un carattere');
-SELECT rls_expect($q$UPDATE public.profiles SET bio = repeat('b', 161) WHERE id = rls_u('fede')$q$, '23514', 'bio troppo lunga');
-SELECT rls_expect($q$UPDATE public.profiles SET audience = 'amici' WHERE id = rls_u('fede')$q$, '23514', 'pubblico sconosciuto');
-SELECT rls_expect($q$UPDATE public.profiles SET week_id = '46' WHERE id = rls_u('fede')$q$, '23514', 'settimana fuori forma');
-SELECT rls_expect($q$UPDATE public.profiles SET genres = (SELECT jsonb_agg(jsonb_build_object('name', 'g' || i, 'share', 10))
-  FROM generate_series(1, 9) i) WHERE id = rls_u('fede')$q$, '23514', 'nove generi');
-SELECT rls_expect($q$UPDATE public.profiles SET genres = '[{"name": "Azione", "share": 101}]' WHERE id = rls_u('fede')$q$, '23514', 'genere oltre 100');
-SELECT rls_expect($q$UPDATE public.profiles SET series = jsonb_build_array(jsonb_build_object('title', repeat('t', 120), 'chapters', 1))
-  WHERE id = rls_u('fede')$q$, '23514', 'titolo troppo lungo');
-SELECT rls_expect($q$UPDATE public.profiles SET kinds = '{"fumetto": 10}' WHERE id = rls_u('fede')$q$, '23514', 'famiglia sconosciuta');
-SELECT rls_expect($q$UPDATE public.profiles SET activity = '[1,2,3]' WHERE id = rls_u('fede')$q$, '23514', 'attività di tre giorni');
-SELECT rls_expect($q$UPDATE public.profiles SET totals = '{"chapters": -1}' WHERE id = rls_u('fede')$q$, '23514', 'capitoli negativi');
-UPDATE public.profiles SET genres = '[{"name": "Azione", "share": 60}]', kinds = '{"manga": 100}',
-  series = '[{"title": "Alfa", "chapters": 60}]', activity = '[0,0,0,0,0,0,0,0,0,0,0,0,1,2]' WHERE id = rls_u('fede');
--- T5: la foto è di Google su https, o null.
-UPDATE public.profiles SET photo = 'https://lh3.googleusercontent.com/a/ACg8ocAbC=s96-c' WHERE id = rls_u('fede');
-SELECT rls_is((SELECT count(*) FROM public.profiles WHERE id = rls_u('fede') AND photo = 'https://lh3.googleusercontent.com/a/ACg8ocAbC=s96-c'), 1, 'foto di Google accettata');
-SELECT rls_expect($q$UPDATE public.profiles SET photo = 'http://lh3.googleusercontent.com/a/x' WHERE id = rls_u('fede')$q$, '23514', 'foto su http');
-SELECT rls_expect($q$UPDATE public.profiles SET photo = 'https://tracker.example.com/a.png' WHERE id = rls_u('fede')$q$, '23514', 'foto di un altro host');
-SELECT rls_expect($q$UPDATE public.profiles SET photo = 'javascript:alert(1)' WHERE id = rls_u('fede')$q$, '23514', 'foto javascript');
-SELECT rls_expect($q$UPDATE public.profiles SET photo = 'https://lh3.googleusercontent.com.evil.example/a' WHERE id = rls_u('fede')$q$, '23514', 'foto di un host simile');
-SELECT rls_expect($q$UPDATE public.profiles SET photo = 'https://evil.example/?https://lh3.googleusercontent.com/a' WHERE id = rls_u('fede')$q$, '23514', 'foto con l''host nella query');
-UPDATE public.profiles SET photo = NULL WHERE id = rls_u('fede');
-SELECT rls_is((SELECT count(*) FROM public.profiles WHERE id = rls_u('fede') AND photo IS NULL), 1, 'foto null accettata');
-SELECT rls_expect($q$INSERT INTO public.posts (author, body) VALUES (rls_u('fede'), '')$q$, '23514', 'post vuoto');
-SELECT rls_expect($q$INSERT INTO public.posts (author, kind, body, series_ref, series_title, rating)
-  VALUES (rls_u('fede'), 'review', 'x', 'alfa', 'Alfa', 11)$q$, '23514', 'voto 11');
-SELECT rls_expect($q$INSERT INTO public.posts (author, kind, body, series_ref, series_title)
-  VALUES (rls_u('fede'), 'review', 'x', 'alfa', 'Alfa')$q$, '23514', 'recensione senza voto');
-SELECT rls_expect($q$INSERT INTO public.posts (author, kind, body) VALUES (rls_u('fede'), 'recommendation', 'x')$q$, '23514', 'consiglio senza serie');
-SELECT rls_expect($q$INSERT INTO public.messages (sender, recipient, body) VALUES (rls_u('fede'), rls_u('dario'), '')$q$, '23514', 'messaggio vuoto');
-SELECT rls_expect($q$INSERT INTO public.follows (follower, followee, follower_name) VALUES (rls_u('fede'), rls_u('fede'), 'Fede')$q$,
-  '23514', 'seguire se stessi');
-
--- Limiti di frequenza, anche in un inserimento solo di molte righe.
-SELECT rls_expect($q$INSERT INTO public.posts (author, body) SELECT rls_u('fede'), 'post ' || i FROM generate_series(1, 21) i$q$,
-  '42501', '21 post in un giorno, in una richiesta');
-INSERT INTO public.posts (author, body) SELECT rls_u('fede'), 'post ' || i FROM generate_series(1, 20) i;
-SELECT rls_expect($q$INSERT INTO public.posts (author, body) VALUES (rls_u('fede'), 'il ventunesimo')$q$, '42501', '21 post in un giorno');
-SELECT rls_expect($q$INSERT INTO public.messages (sender, recipient, body)
-  SELECT rls_u('fede'), rls_u('dario'), 'messaggio ' || i FROM generate_series(1, 61) i$q$, '42501', '61 messaggi in un''ora');
-SELECT rls_expect($q$INSERT INTO public.comments (post, author, body)
-  SELECT rls_post('di dario'), rls_u('fede'), 'commento ' || i FROM generate_series(1, 61) i$q$, '42501', '61 commenti in un''ora');
-INSERT INTO public.follows (follower, followee, follower_name)
-  SELECT rls_u('fede'), ('00000000-0000-4000-9000-' || lpad(i::text, 12, '0'))::uuid, 'Fede' FROM generate_series(1, 500) i;
-SELECT rls_expect($q$INSERT INTO public.follows (follower, followee, follower_name) VALUES (rls_u('fede'), rls_u('dario'), 'Fede')$q$,
-  '42501', '501 persone seguite');
-SELECT rls_expect($q$INSERT INTO public.reports (reporter, target, target_id, target_user, reason)
-  SELECT rls_u('fede'), 'post', rls_post('post ' || i), rls_u('fede'), 'spam' FROM generate_series(1, 20) i
-  UNION ALL SELECT rls_u('fede'), 'user', NULL, rls_u('dario'), 'spam'$q$, '42501', '21 segnalazioni in un giorno');
-
--- Uscire cancella tutto il proprio, anche nelle conversazioni degli altri, e lascia i blocchi.
-SELECT rls_as('carla');
-INSERT INTO public.blocks (blocker, blocked) VALUES (rls_u('carla'), rls_u('bob'));
-INSERT INTO public.comments (post, author, body) VALUES (rls_post('di alice'), rls_u('carla'), 'carla di nuovo');
-INSERT INTO public.likes (uid, post) VALUES (rls_u('carla'), rls_post('di alice'));
-INSERT INTO public.messages (sender, recipient, body) VALUES (rls_u('carla'), rls_u('dario'), 'ciao da carla');
-INSERT INTO public.reports (reporter, target, target_user, reason) VALUES (rls_u('carla'), 'user', rls_u('bob'), 'spam');
-SELECT rls_is(rls_rows($q$DELETE FROM public.profiles WHERE id = rls_u('carla')$q$), 1, 'carla non esce');
-SELECT rls_is((SELECT count(*) FROM public.blocks), 0, 'chi è uscito legge i suoi blocchi');
-RESET ROLE;
-SELECT rls_is((SELECT count(*) FROM public.posts WHERE author = rls_u('carla')), 0, 'post rimasti dopo l''uscita');
-SELECT rls_is((SELECT count(*) FROM public.comments WHERE author = rls_u('carla')), 0, 'commenti rimasti dopo l''uscita');
-SELECT rls_is((SELECT count(*) FROM public.likes WHERE uid = rls_u('carla')), 0, 'mi piace rimasti dopo l''uscita');
-SELECT rls_is((SELECT count(*) FROM public.follows WHERE rls_u('carla') IN (follower, followee)), 0, 'legami rimasti dopo l''uscita');
-SELECT rls_is((SELECT count(*) FROM public.messages WHERE rls_u('carla') IN (sender, recipient)), 0, 'messaggi rimasti dopo l''uscita');
-SELECT rls_is((SELECT count(*) FROM public.blocks WHERE blocker = rls_u('carla')), 1, 'i blocchi non sono rimasti');
-SELECT rls_is((SELECT count(*) FROM public.reports WHERE reporter = rls_u('carla')), 1, 'la segnalazione di chi è uscito non c''è più');
-
 -- T3: l'indirizzo c'è solo con email confermata, accesso non anonimo e Google come unico provider.
 -- fede diventa «la vittima»: un'altra persona con email e password e lo stesso indirizzo non vede né
 -- inviti né condivisioni di bob, anche se conferma l'email.
@@ -841,23 +500,6 @@ CREATE TEMP TABLE rls_actors AS SELECT * FROM (VALUES
 
 INSERT INTO auth.users (id, email, email_confirmed_at, raw_app_meta_data)
   SELECT rls_m(n), 'm' || n || '@m.test', now(), '{"providers": ["google"]}' FROM generate_series(1, 7) n;
--- 1 A, 2 B, 3 K, 4 O (senza profilo), 5 R (ristretto), 6 C (ristretto ma accetta messaggi), 7 H (serie nascoste)
-INSERT INTO public.profiles (id, name, audience, messages, series, activity, week_id, month_id)
-  SELECT rls_m(n), 'Mm' || n, CASE WHEN n IN (5, 6) THEN 'mutual' ELSE 'everyone' END,
-    CASE n WHEN 5 THEN 'nobody' ELSE 'everyone' END,
-    CASE WHEN n = 7 THEN NULL ELSE '[{"title": "S", "chapters": 3}]'::jsonb END,
-    CASE WHEN n = 7 THEN NULL ELSE '[0,0,0,0,0,0,0,0,0,0,0,0,0,1]'::jsonb END, '2026-W46', '2026-11'
-  FROM generate_series(1, 7) n WHERE n <> 4;
-INSERT INTO public.follows (follower, followee, follower_name) VALUES
-  (rls_m(1), rls_m(2), 'Mm1'), (rls_m(2), rls_m(1), 'Mm2'), (rls_m(5), rls_m(2), 'Mm5'), (rls_m(2), rls_m(5), 'Mm2');
-INSERT INTO public.blocks (blocker, blocked) VALUES (rls_m(1), rls_m(3));
-INSERT INTO public.posts (author, body) SELECT rls_m(n), 'p-' || chr(96 + n) FROM generate_series(1, 3) n;
-INSERT INTO public.posts (author, body) VALUES (rls_m(5), 'p-r'), (rls_m(6), 'p-c');
-INSERT INTO public.comments (post, author, body)
-  SELECT rls_post('p-b'), rls_m(n), 'c-' || n FROM unnest(ARRAY[1, 2, 3, 5]) n;
-INSERT INTO public.likes (uid, post) SELECT rls_m(n), rls_post('p-b') FROM generate_series(1, 3) n;
-INSERT INTO public.messages (sender, recipient, body) VALUES
-  (rls_m(1), rls_m(2), 'hello'), (rls_m(2), rls_m(1), 'ciao'), (rls_m(5), rls_m(2), 'da r');
 INSERT INTO public.readers (id, owner) SELECT rls_m(n)::text, rls_m(n) FROM generate_series(1, 5) n;
 INSERT INTO public.server_invites (id, to_email, from_email, url, server_name)
   SELECT rls_iid('m' || n || '@m.test', 'zz@m.test', 'https://k.example'), 'zz@m.test', 'm' || n || '@m.test', 'https://k.example', 'S' FROM generate_series(1, 5) n;
@@ -869,8 +511,8 @@ INSERT INTO public.drive_shares (id, to_email, from_email, from_uid, folder_id, 
 INSERT INTO public.drive_shares (id, to_email, from_email, from_uid, folder_id, folder_name, permission_id)
   VALUES (rls_sid('m2@m.test', 'm1@m.test', 'F'), 'm1@m.test', 'm2@m.test', rls_m(2), 'F', 'F', 'P');
 
-CREATE TEMP TABLE rls_cells (tbl text, op text, stmt text, expect text);
-INSERT INTO rls_cells VALUES
+CREATE TEMP TABLE rls_cells (tbl text, op text, stmt text, expect text, done boolean NOT NULL DEFAULT false);
+INSERT INTO rls_cells (tbl, op, stmt, expect) VALUES
   -- readers: l'id lo sceglie il client, quindi anche l'upsert su un id altrui (Take)
   ('readers', 'selOwn',   $q$SELECT * FROM public.readers WHERE owner = '{me}'$q$, '1 1 1 1 1'),
   ('readers', 'selTgt',   $q$SELECT * FROM public.readers WHERE owner = '{tgt}'$q$, '0 0 0 0 0'),
@@ -920,87 +562,6 @@ INSERT INTO rls_cells VALUES
   ('drive_shares', 'updSpoofE', $q$UPDATE public.drive_shares SET from_email = '{tgtE}' WHERE from_email = '{meE}'$q$, 'x x x x x'),
   ('drive_shares', 'delOwn',   $q$DELETE FROM public.drive_shares WHERE from_email = '{meE}'$q$, '1 2 1 1 1'),
   ('drive_shares', 'delTgt',   $q$DELETE FROM public.drive_shares WHERE from_email = '{tgtE}'$q$, '0 0 0 0 0'),
-  -- profiles: il profilo di R non lo vede A; chi ha il social spento (O) può crearlo di nuovo
-  ('profiles', 'selOwn',   $q$SELECT * FROM public.profiles WHERE id = '{me}'$q$, '1 1 1 0 1'),
-  ('profiles', 'selTgt',   $q$SELECT * FROM public.profiles WHERE id = '{tgt}'$q$, '1 1 0 0 0'),
-  ('profiles', 'insOwn',   $q$INSERT INTO public.profiles (id, name, week_id, month_id) VALUES ('{me}', 'Nome', '2026-W46', '2026-11')$q$,
-                           '23505 23505 23505 1 23505'),
-  ('profiles', 'insSpoof', $q$INSERT INTO public.profiles (id, name, week_id, month_id) VALUES ('{tgt}', 'Nome', '2026-W46', '2026-11')$q$, 'x x x x x'),
-  ('profiles', 'updOwn',   $q$UPDATE public.profiles SET bio = 'b' WHERE id = '{me}'$q$, '1 1 1 0 1'),
-  ('profiles', 'updTgt',   $q$UPDATE public.profiles SET bio = 'b' WHERE id = '{tgt}'$q$, '0 0 0 0 0'),
-  ('profiles', 'updSpoof', $q$UPDATE public.profiles SET id = '{tgt}' WHERE id = '{me}'$q$, 'x x x 0 x'),
-  ('profiles', 'updBackend', $q$UPDATE public.profiles SET updated_at = now() WHERE id = '{me}'$q$, 'x x x x x'),
-  ('profiles', 'delOwn',   $q$DELETE FROM public.profiles WHERE id = '{me}'$q$, '1 1 1 0 1'),
-  ('profiles', 'delTgt',   $q$DELETE FROM public.profiles WHERE id = '{tgt}'$q$, '0 0 0 0 0'),
-  -- follows: scrive solo chi segue (e solo il nome); toglie chi segue e chi è seguito
-  ('follows', 'selOwn',   $q$SELECT * FROM public.follows WHERE follower = '{me}'$q$, '1 2 0 0 1'),
-  ('follows', 'selTgt',   $q$SELECT * FROM public.follows WHERE follower = '{tgt}'$q$, '1 1 0 0 0'),
-  ('follows', 'insOwn',   $q$INSERT INTO public.follows (follower, followee, follower_name) VALUES ('{me}', '{tgt}', 'Nome')$q$,
-                          '23505 23505 x 23503 1'),
-  ('follows', 'insSpoof', $q$INSERT INTO public.follows (follower, followee, follower_name) VALUES ('{tgt}', '{me}', 'Nome')$q$, 'x x x x x'),
-  ('follows', 'updOwn',   $q$UPDATE public.follows SET follower_name = 'Altro' WHERE follower = '{me}'$q$, '1 2 0 0 1'),
-  ('follows', 'updTgt',   $q$UPDATE public.follows SET follower_name = 'Altro' WHERE follower = '{tgt}'$q$, '0 0 0 0 0'),
-  ('follows', 'updSpoof', $q$UPDATE public.follows SET follower = '{tgt}' WHERE follower = '{me}'$q$, 'x x x x x'),
-  ('follows', 'delOwn',   $q$DELETE FROM public.follows WHERE follower = '{me}'$q$, '1 2 0 0 1'),
-  ('follows', 'delTgt',   $q$DELETE FROM public.follows WHERE follower = '{tgt}'$q$, '1 1 0 0 0'),
-  -- blocks: solo i propri, e solo con un profilo; non si cambiano
-  ('blocks', 'selOwn',   $q$SELECT * FROM public.blocks WHERE blocker = '{me}'$q$, '1 0 0 0 1'),
-  ('blocks', 'selTgt',   $q$SELECT * FROM public.blocks WHERE blocker = '{tgt}'$q$, '0 0 0 0 0'),
-  ('blocks', 'insOwn',   $q$INSERT INTO public.blocks (blocker, blocked) VALUES ('{me}', '{tgt}')$q$, '1 1 1 x 1'),
-  ('blocks', 'insSpoof', $q$INSERT INTO public.blocks (blocker, blocked) VALUES ('{tgt}', '{me}')$q$, 'x x x x x'),
-  ('blocks', 'updOwn',   $q$UPDATE public.blocks SET blocked = '{tgt}' WHERE blocker = '{me}'$q$, 'x x x x x'),
-  ('blocks', 'updSpoof', $q$UPDATE public.blocks SET blocker = '{tgt}' WHERE blocker = '{me}'$q$, 'x x x x x'),
-  ('blocks', 'delOwn',   $q$DELETE FROM public.blocks WHERE blocker = '{me}'$q$, '1 0 0 0 1'),
-  ('blocks', 'delTgt',   $q$DELETE FROM public.blocks WHERE blocker = '{tgt}'$q$, '0 0 0 0 0'),
-  -- posts: li vede chi vede l'autore; non si modificano
-  ('posts', 'selOwn',   $q$SELECT * FROM public.posts WHERE author = '{me}'$q$, '1 1 1 0 1'),
-  ('posts', 'selTgt',   $q$SELECT * FROM public.posts WHERE author = '{tgt}'$q$, '1 1 0 0 0'),
-  ('posts', 'insOwn',   $q$INSERT INTO public.posts (author, body) VALUES ('{me}', 'x')$q$, '1 1 1 23503 1'),
-  ('posts', 'insSpoof', $q$INSERT INTO public.posts (author, body) VALUES ('{tgt}', 'x')$q$, 'x x x x x'),
-  ('posts', 'updOwn',   $q$UPDATE public.posts SET body = 'y' WHERE author = '{me}'$q$, 'x x x x x'),
-  ('posts', 'updSpoof', $q$UPDATE public.posts SET author = '{tgt}' WHERE author = '{me}'$q$, 'x x x x x'),
-  ('posts', 'delOwn',   $q$DELETE FROM public.posts WHERE author = '{me}'$q$, '1 1 1 0 1'),
-  ('posts', 'delTgt',   $q$DELETE FROM public.posts WHERE author = '{tgt}'$q$, '0 0 0 0 0'),
-  -- comments: tutti commentano sotto p-b (di B); il padrone del post toglie anche i commenti altrui
-  ('comments', 'selOwn',   $q$SELECT * FROM public.comments WHERE author = '{me}'$q$, '1 1 1 0 1'),
-  ('comments', 'selTgt',   $q$SELECT * FROM public.comments WHERE author = '{tgt}'$q$, '1 1 0 0 1'),
-  ('comments', 'insOwn',   $q$INSERT INTO public.comments (post, author, body) VALUES (rls_post('p-b'), '{me}', 'c')$q$, '1 1 1 x 1'),
-  ('comments', 'insHidden', $q$INSERT INTO public.comments (post, author, body) VALUES (rls_post('p-r'), '{me}', 'c')$q$, 'x 1 x x x'),
-  ('comments', 'insSpoof', $q$INSERT INTO public.comments (post, author, body) VALUES (rls_post('p-b'), '{tgt}', 'c')$q$, 'x x x x x'),
-  ('comments', 'updOwn',   $q$UPDATE public.comments SET body = 'y' WHERE author = '{me}'$q$, 'x x x x x'),
-  ('comments', 'updSpoof', $q$UPDATE public.comments SET author = '{tgt}' WHERE author = '{me}'$q$, 'x x x x x'),
-  ('comments', 'delOwn',   $q$DELETE FROM public.comments WHERE author = '{me}'$q$, '1 1 1 0 1'),
-  ('comments', 'delTgt',   $q$DELETE FROM public.comments WHERE author = '{tgt}'$q$, '0 1 0 0 0'),
-  -- likes: li legge solo chi li ha messi
-  ('likes', 'selOwn',   $q$SELECT * FROM public.likes WHERE uid = '{me}'$q$, '1 1 1 0 1'),
-  ('likes', 'selTgt',   $q$SELECT * FROM public.likes WHERE uid = '{tgt}'$q$, '0 0 0 0 0'),
-  ('likes', 'insOwn',   $q$INSERT INTO public.likes (uid, post) VALUES ('{me}', rls_post('p-a'))$q$, '1 1 x x 1'),
-  ('likes', 'insSpoof', $q$INSERT INTO public.likes (uid, post) VALUES ('{tgt}', rls_post('p-a'))$q$, 'x x x x x'),
-  ('likes', 'updOwn',   $q$UPDATE public.likes SET post = NULL WHERE uid = '{me}'$q$, 'x x x x x'),
-  ('likes', 'updSpoof', $q$UPDATE public.likes SET uid = '{tgt}' WHERE uid = '{me}'$q$, 'x x x x x'),
-  ('likes', 'delOwn',   $q$DELETE FROM public.likes WHERE uid = '{me}'$q$, '1 1 1 0 1'),
-  ('likes', 'delTgt',   $q$DELETE FROM public.likes WHERE uid = '{tgt}'$q$, '0 0 0 0 0'),
-  -- messages: li vedono i due; si scrive a chi accetta e non ha bloccato; del messaggio cambia solo read_at (il destinatario)
-  ('messages', 'selOwn',   $q$SELECT * FROM public.messages WHERE sender = '{me}'$q$, '1 1 0 0 1'),
-  ('messages', 'selTgt',   $q$SELECT * FROM public.messages WHERE sender = '{tgt}'$q$, '1 1 0 0 0'),
-  ('messages', 'insOwn',   $q$INSERT INTO public.messages (sender, recipient, body) VALUES ('{me}', '{tgt}', 'x')$q$, '1 1 x 23503 x'),
-  ('messages', 'insSpoof', $q$INSERT INTO public.messages (sender, recipient, body) VALUES ('{tgt}', '{me}', 'x')$q$, 'x x x x x'),
-  ('messages', 'updOwn',   $q$UPDATE public.messages SET read_at = now() WHERE recipient = '{me}'$q$, '1 2 0 0 1'),
-  ('messages', 'updTgt',   $q$UPDATE public.messages SET read_at = now() WHERE recipient = '{tgt}'$q$, '0 0 0 0 0'),
-  ('messages', 'updSpoof', $q$UPDATE public.messages SET recipient = '{tgt}' WHERE recipient = '{me}'$q$, 'x x x x x'),
-  ('messages', 'updSpoofS', $q$UPDATE public.messages SET sender = '{tgt}' WHERE sender = '{me}'$q$, 'x x x x x'),
-  ('messages', 'delOwn',   $q$DELETE FROM public.messages WHERE sender = '{me}'$q$, '1 1 0 0 1'),
-  ('messages', 'delTgt',   $q$DELETE FROM public.messages WHERE sender = '{tgt}'$q$, '1 1 0 0 0'),
-  -- reports: si scrivono e basta
-  ('reports', 'selOwn',   $q$SELECT * FROM public.reports WHERE reporter = '{me}'$q$, 'x x x x x'),
-  ('reports', 'selTgt',   $q$SELECT * FROM public.reports WHERE reporter = '{tgt}'$q$, 'x x x x x'),
-  ('reports', 'insOwn',   $q$INSERT INTO public.reports (reporter, target, target_user, reason) VALUES ('{me}', 'user', '{tgt}', 'spam')$q$,
-                           '1 1 1 x 1'),
-  ('reports', 'insSpoof', $q$INSERT INTO public.reports (reporter, target, target_user, reason) VALUES ('{tgt}', 'user', '{me}', 'spam')$q$, 'x x x x x'),
-  ('reports', 'insNoOwner', $q$INSERT INTO public.reports (reporter, target, target_user, reason) VALUES (NULL, 'user', '{tgt}', 'spam')$q$, 'x x x x x'),
-  ('reports', 'updOwn',   $q$UPDATE public.reports SET note = 'y' WHERE reporter = '{me}'$q$, 'x x x x x'),
-  ('reports', 'updSpoof', $q$UPDATE public.reports SET reporter = '{tgt}' WHERE reporter = '{me}'$q$, 'x x x x x'),
-  ('reports', 'delOwn',   $q$DELETE FROM public.reports WHERE reporter = '{me}'$q$, 'x x x x x'),
   -- server_tickets: nessuno la tocca a mano, solo kagami_ticket e kagami_ticket_who (F8.6)
   ('server_tickets', 'selOwn', $q$SELECT * FROM public.server_tickets WHERE uid = '{me}'$q$, 'x x x x x'),
   ('server_tickets', 'selTgt', $q$SELECT * FROM public.server_tickets WHERE uid = '{tgt}'$q$, 'x x x x x'),
@@ -1016,14 +577,11 @@ INSERT INTO rls_cells VALUES
   ('server_origins', 'delOwn', $q$DELETE FROM public.server_origins WHERE uid = '{me}'$q$, 'x x x x x');
 
 -- Esegue ogni cella per ogni attore e raccoglie gli scarti, tutti insieme.
-DO $$
-DECLARE c record; a record; got text; want text; bad text := ''; cells int := 0; missing text;
+-- Le celle già eseguite non si ripetono: il file della comunità aggiunge le sue e richiama la funzione.
+CREATE FUNCTION pg_temp.rls_matrix(at_least int) RETURNS void LANGUAGE plpgsql AS $$
+DECLARE c record; a record; got text; want text; bad text := ''; cells int := 0;
 BEGIN
-  SELECT string_agg(t.relname, ', ') INTO missing FROM pg_class t
-    WHERE t.relnamespace = 'public'::regnamespace AND t.relkind = 'r' AND t.relname !~ '^rls_'
-      AND NOT EXISTS (SELECT 1 FROM rls_cells x WHERE x.tbl = t.relname);
-  IF missing IS NOT NULL THEN RAISE EXCEPTION 'matrice: nessun caso per %', missing; END IF;
-  FOR c IN SELECT * FROM rls_cells LOOP
+  FOR c IN SELECT * FROM rls_cells WHERE NOT done LOOP
     FOR a IN SELECT * FROM rls_actors LOOP
       got := public.rls_cell(a.role, rls_m(a.me), replace(replace(replace(replace(c.stmt,
         '{me}', rls_m(a.me)::text), '{tgt}', rls_m(a.tgt)::text),
@@ -1035,59 +593,12 @@ BEGIN
       END IF;
     END LOOP;
   END LOOP;
+  UPDATE rls_cells SET done = true;
   IF bad <> '' THEN RAISE EXCEPTION 'matrice:%', bad; END IF;
-  IF cells < 600 THEN RAISE EXCEPTION 'matrice: solo % celle', cells; END IF;
+  IF cells < at_least THEN RAISE EXCEPTION 'matrice: solo % celle', cells; END IF;
 END $$;
+SELECT pg_temp.rls_matrix(250);
 
--- T7. Ciò che non si deve leggere né scrivere, per ogni colonna: A guarda il profilo ristretto di R, K guarda
--- chi lo ha bloccato, O (senza profilo) guarda B; la serie nascosta è la colonna a NULL di H (l'app non
--- manda al backend ciò che l'utente nasconde), e nessun altro la scrive. Le colonne si leggono dal catalogo:
--- una colonna nuova entra da sola. Vale per `profiles` e `posts`, i cui contatori (likes, comments, flags)
--- e i cui totali sono i «numeri»; una colonna generata si rifiuta già al parse (428C9), e comunque non è concessa.
-DO $$
-DECLARE col record; bad text := ''; checked int := 0;
-  closed text; h text := rls_m(7)::text;
-BEGIN
-  FOR col IN SELECT c.relname AS tbl, a.attname AS name,
-      has_column_privilege('authenticated', c.oid, a.attnum, 'UPDATE') AS can_update, a.attgenerated <> '' AS generated
-    FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid
-    WHERE c.relnamespace = 'public'::regnamespace AND c.relname IN ('profiles', 'posts') AND a.attnum > 0 AND NOT a.attisdropped
-      AND has_column_privilege('authenticated', c.oid, a.attnum, 'SELECT')
-  LOOP
-    closed := CASE col.tbl WHEN 'profiles' THEN 'id' ELSE 'author' END;
-    checked := checked + 1;
-    IF public.rls_cell('authenticated', rls_m(1), format('SELECT %I FROM public.%I WHERE %I = %L', col.name, col.tbl, closed, rls_m(5))) <> '0'
-      THEN bad := bad || format(E'\n  %s.%s: A legge il profilo ristretto', col.tbl, col.name); END IF;
-    IF public.rls_cell('authenticated', rls_m(3), format('SELECT %I FROM public.%I WHERE %I = %L', col.name, col.tbl, closed, rls_m(1))) <> '0'
-      THEN bad := bad || format(E'\n  %s.%s: K legge chi lo ha bloccato', col.tbl, col.name); END IF;
-    IF public.rls_cell('authenticated', rls_m(4), format('SELECT %I FROM public.%I WHERE %I = %L', col.name, col.tbl, closed, rls_m(2))) <> '0'
-      THEN bad := bad || format(E'\n  %s.%s: O legge senza profilo', col.tbl, col.name); END IF;
-    IF col.tbl = 'profiles' THEN
-      IF public.rls_cell('authenticated', rls_m(2), format('SELECT %I FROM public.profiles WHERE id = %L', col.name, h)) <> '1'
-        THEN bad := bad || format(E'\n  profiles.%s: B non legge H, che è aperto', col.name); END IF;
-      IF public.rls_cell('authenticated', rls_m(2), format('UPDATE public.profiles SET %1$I = %1$I WHERE id = %2$L', col.name, h))
-          IS DISTINCT FROM (CASE WHEN col.generated THEN '428C9' WHEN col.can_update THEN '0' ELSE 'x' END)
-        THEN bad := bad || format(E'\n  profiles.%s: B scrive sul profilo di H', col.name); END IF;
-    END IF;
-  END LOOP;
-  IF checked < 30 THEN RAISE EXCEPTION 'T7: solo % colonne', checked; END IF;
-  IF bad <> '' THEN RAISE EXCEPTION 'T7:%', bad; END IF;
-END $$;
-
--- La serie nascosta è NULL e resta NULL per chi guarda; un `null` JSON non è NULL e non passa.
-DO $$
-DECLARE got text;
-BEGIN
-  got := public.rls_cell('authenticated', rls_m(2), format('SELECT * FROM public.profiles WHERE id = %L AND series IS NULL AND activity IS NULL', rls_m(7)));
-  IF got <> '1' THEN RAISE EXCEPTION 'serie nascosta di H: %', got; END IF;
-  got := public.rls_cell('authenticated', rls_m(7), format('UPDATE public.profiles SET series = %L::jsonb WHERE id = %L', 'null', rls_m(7)));
-  IF got <> '23514' THEN RAISE EXCEPTION 'series = null JSON: %', got; END IF;
-  got := public.rls_cell('authenticated', rls_m(7), format('UPDATE public.profiles SET series = NULL WHERE id = %L', rls_m(7)));
-  IF got <> '1' THEN RAISE EXCEPTION 'nascondere la serie: %', got; END IF;
-END $$;
-
--- Le funzioni che rispondono con un valore, chiamate a mano via RPC da chi vuole leggere ciò che le tabelle gli
--- nascondono. Rispondono solo di auth.uid(): chi non è uno dei due di un blocco ottiene NULL.
 CREATE FUNCTION public.rls_val(uid uuid, expr text) RETURNS text LANGUAGE plpgsql AS $$
 DECLARE res text;
 BEGIN
@@ -1097,60 +608,14 @@ BEGIN
   PERFORM set_config('role', 'none', true);
   RETURN res;
 END $$;
-DO $$
-DECLARE bad text := ''; got text; c text[];
-BEGIN
-  FOREACH c SLICE 1 IN ARRAY ARRAY[
-    -- chi guarda (1 A, 2 B, 3 K, 4 O), funzione, atteso
-    ['1', 'kagami_sees(rls_m(5))', 'false'], ['1', 'kagami_sees(rls_m(3))', 'false'], ['1', 'kagami_sees(rls_m(7))', 'true'],
-    ['2', 'kagami_sees(rls_m(1))', 'true'], ['3', 'kagami_sees(rls_m(1))', 'false'], ['4', 'kagami_sees(rls_m(2))', 'false'],
-    ['1', 'kagami_blocked(rls_m(1), rls_m(3))', 'true'], ['3', 'kagami_blocked(rls_m(3), rls_m(1))', 'true'],
-    ['2', 'kagami_blocked(rls_m(1), rls_m(3))', 'NULL'], ['2', 'kagami_blocked(rls_m(2), rls_m(1))', 'false'],
-    ['1', 'kagami_accepts(rls_m(5))', 'false'], ['1', 'kagami_accepts(rls_m(4))', 'false'],
-    ['1', 'kagami_me()', 'm1@m.test'], ['4', 'kagami_me()', 'm4@m.test']
-  ] LOOP
-    got := public.rls_val(rls_m(c[1]::int), c[2]);
-    IF got <> c[3] THEN bad := bad || format(E'\n  %s come %s: %s invece di %s', c[2], c[1], got, c[3]); END IF;
-  END LOOP;
-  IF bad <> '' THEN RAISE EXCEPTION 'T7, funzioni:%', bad; END IF;
-END $$;
--- R9: kagami_accepts(C) dice ad A che C esiste e accetta messaggi anche se il profilo di C è ristretto (audience
--- `mutual`) e per A non c'è. Lo stesso lo dice l'esito di un messaggio, e `messages` è indipendente da `audience`
--- per scelta di docs/social.md: se il proprietario vuole che un profilo ristretto non si lasci sondare, serve
--- una decisione di prodotto (accepts falso se kagami_sees è falso), non una correzione di passaggio.
---   SELECT public.rls_is((public.rls_val(rls_m(1), 'kagami_accepts(rls_m(6))') = 'false')::int, 1, 'R9: accepts su profilo ristretto');
-
--- «Profilo chiuso» e la vista dei seguiti: A segue C, che è ristretto e non lo segue: i post di C non arrivano.
-INSERT INTO public.follows (follower, followee, follower_name) VALUES (rls_m(1), rls_m(6), 'Mm1');
-DO $$
-DECLARE got text;
-BEGIN
-  got := public.rls_cell('authenticated', rls_m(1), format('SELECT * FROM public.following_posts WHERE author = %L', rls_m(6)));
-  IF got <> '0' THEN RAISE EXCEPTION 'following_posts mostra il post di un profilo ristretto: %', got; END IF;
-  got := public.rls_cell('authenticated', rls_m(1), format('SELECT * FROM public.following_posts WHERE author = %L', rls_m(2)));
-  IF got <> '1' THEN RAISE EXCEPTION 'following_posts non mostra il post di chi si vede: %', got; END IF;
-  got := public.rls_cell('authenticated', rls_m(3), format('SELECT * FROM public.following_posts WHERE author = %L', rls_m(1)));
-  IF got <> '0' THEN RAISE EXCEPTION 'following_posts: K vede i post di chi lo ha bloccato: %', got; END IF;
-END $$;
-
--- Il realtime, per ciò che Postgres sa: quali tabelle entrano nella pubblicazione e con quale identità di riga.
--- Il servizio realtime applica le regole di lettura di chi è abbonato (quelle provate sopra: messages solo ai due,
--- invii e condivisioni solo a chi manda o riceve) e di una riga tolta manda la sola chiave. Come lo faccia davvero,
--- e se lo faccia su Hestia, non si vede da qui: va visto dal vivo con due account (R2).
-DO $$
-DECLARE published text; loose text;
-BEGIN
-  SELECT string_agg(tablename, ', ' ORDER BY tablename) INTO published FROM pg_publication_tables
-    WHERE pubname = 'supabase_realtime' AND schemaname = 'public';
-  IF published IS DISTINCT FROM 'drive_shares, messages, server_invites' THEN
-    RAISE EXCEPTION 'realtime pubblica: % (attese drive_shares, messages, server_invites)', published;
+DO $$ BEGIN
+  IF public.rls_val(rls_m(1), 'kagami_me()') <> 'm1@m.test' OR public.rls_val(rls_m(4), 'kagami_me()') <> 'm4@m.test' THEN
+    RAISE EXCEPTION 'kagami_me() non dà l''indirizzo di chi chiede';
   END IF;
-  -- Identità `full` manderebbe a chi ascolta la riga intera di una cancellazione.
-  SELECT string_agg(c.relname, ', ') INTO loose FROM pg_class c JOIN pg_publication_tables t
-    ON t.tablename = c.relname AND t.schemaname = 'public' AND t.pubname = 'supabase_realtime'
-    WHERE c.relnamespace = 'public'::regnamespace AND c.relreplident <> 'd';
-  IF loose IS NOT NULL THEN RAISE EXCEPTION 'realtime: identità di riga non predefinita su %', loose; END IF;
 END $$;
+
+CREATE TEMP TABLE rls_realtime (name text);
+INSERT INTO rls_realtime VALUES ('drive_shares'), ('server_invites');
 
 -- F8.6, T1: i biglietti per il Kagami Server. Li crea solo chi ha un indirizzo (kagami_me), valgono solo per
 -- l'audience e fino al termine, e la risposta di kagami_ticket_who la dà solo ad anon (il server).
@@ -1324,12 +789,39 @@ BEGIN
   IF bad <> '' THEN RAISE EXCEPTION 'inviti di prima:%', bad; END IF;
 END $$;
 
--- I contatori, dopo tutto questo, dicono ancora il vero.
-SELECT rls_is((SELECT count(*) FROM public.posts p WHERE p.likes <> (SELECT count(*) FROM public.likes l WHERE l.post = p.id)
-  OR p.comments <> (SELECT count(*) FROM public.comments c WHERE c.post = p.id)
-  OR p.flags <> (SELECT count(*) FROM public.reports r WHERE r.target = 'post' AND r.target_id = p.id)), 0, 'contatori dei post');
-SELECT rls_is((SELECT count(*) FROM public.comments c WHERE c.likes <> (SELECT count(*) FROM public.likes l WHERE l.comment = c.id)),
-  0, 'contatori dei commenti');
+\if :{?altrove}
+\ir :altrove
+\endif
+
+-- Ogni tabella di public ha le sue celle, anche quelle che un file incluso ha aggiunto.
+DO $$
+DECLARE missing text;
+BEGIN
+  SELECT string_agg(t.relname, ', ') INTO missing FROM pg_class t
+    WHERE t.relnamespace = 'public'::regnamespace AND t.relkind = 'r' AND t.relname !~ '^rls_'
+      AND NOT EXISTS (SELECT 1 FROM rls_cells x WHERE x.tbl = t.relname);
+  IF missing IS NOT NULL THEN RAISE EXCEPTION 'matrice: nessun caso per %', missing; END IF;
+END $$;
+
+-- Il realtime, per ciò che Postgres sa: quali tabelle entrano nella pubblicazione e con quale identità di riga.
+-- Il servizio realtime applica le regole di lettura di chi è abbonato (quelle provate sopra: messages solo ai due,
+-- invii e condivisioni solo a chi manda o riceve) e di una riga tolta manda la sola chiave. Come lo faccia davvero,
+-- e se lo faccia su Hestia, non si vede da qui: va visto dal vivo con due account (R2).
+DO $$
+DECLARE published text; expected text; loose text;
+BEGIN
+  SELECT string_agg(name, ', ' ORDER BY name) INTO expected FROM rls_realtime;
+  SELECT string_agg(tablename, ', ' ORDER BY tablename) INTO published FROM pg_publication_tables
+    WHERE pubname = 'supabase_realtime' AND schemaname = 'public';
+  IF published IS DISTINCT FROM expected THEN
+    RAISE EXCEPTION 'realtime pubblica: % (attese %)', published, expected;
+  END IF;
+  -- Identità `full` manderebbe a chi ascolta la riga intera di una cancellazione.
+  SELECT string_agg(c.relname, ', ') INTO loose FROM pg_class c JOIN pg_publication_tables t
+    ON t.tablename = c.relname AND t.schemaname = 'public' AND t.pubname = 'supabase_realtime'
+    WHERE c.relnamespace = 'public'::regnamespace AND c.relreplident <> 'd';
+  IF loose IS NOT NULL THEN RAISE EXCEPTION 'realtime: identità di riga non predefinita su %', loose; END IF;
+END $$;
 
 ROLLBACK;
 \echo rls-test: ok

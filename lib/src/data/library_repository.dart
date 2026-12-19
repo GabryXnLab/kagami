@@ -48,6 +48,25 @@ Map<String, Object?> _decode(String source) {
 
 LibraryIndex _parseLibrary(String source) => LibraryIndex.fromJson(_decode(source));
 
+/// `library.json` dal testo all'indice, controlli di formato compresi: gira
+/// dentro `compute`, perché anche solo guardarne la testata vuol dire
+/// decodificarlo tutto (258 KB con 320 serie).
+LibraryIndex parseLibraryFile(String source) {
+  final Map<String, Object?> head;
+  try {
+    head = _decode(source);
+  } on FormatException {
+    throw const LibraryException(LibraryProblem.unreadable);
+  }
+  if (head['format'] != malfFormat) {
+    throw const LibraryException(LibraryProblem.unreadable);
+  }
+  if ((head['formatVersion'] as num? ?? 0) > malfFormatVersion) {
+    throw const LibraryException(LibraryProblem.unsupported);
+  }
+  return LibraryIndex.fromJson(head);
+}
+
 SeriesIndex _parseSeries(String source) => SeriesIndex.fromJson(_decode(source));
 
 PagesIndex _parsePages(String source) => PagesIndex.fromJson(_decode(source));
@@ -106,19 +125,7 @@ class LibraryRepository implements LibraryShelf {
     } on IOException {
       throw const LibraryException(LibraryProblem.unreadable);
     }
-    final Map<String, Object?> head;
-    try {
-      head = _decode(source);
-    } on FormatException {
-      throw const LibraryException(LibraryProblem.unreadable);
-    }
-    if (head['format'] != malfFormat) {
-      throw const LibraryException(LibraryProblem.unreadable);
-    }
-    if ((head['formatVersion'] as num? ?? 0) > malfFormatVersion) {
-      throw const LibraryException(LibraryProblem.unsupported);
-    }
-    return _withDownloads(await compute(_parseLibrary, source), downloaded);
+    return _withDownloads(await compute(parseLibraryFile, source), downloaded);
   }
 
   /// Le serie scaricate qui da Drive o dal sito, come le ricorda

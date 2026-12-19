@@ -22,6 +22,7 @@ import '../providers.dart';
 import 'app_shell.dart';
 import 'library_screen.dart';
 import 'reader_screen.dart';
+import 'series_preview.dart';
 import 'statistics_screen.dart';
 import 'theme.dart';
 import 'drive_ui.dart';
@@ -327,6 +328,7 @@ class _ResumeCard extends ConsumerWidget {
       child: KCard(
         padding: EdgeInsets.zero,
         onTap: () => openSeries(context, signals.entry.key),
+        onLongPress: () => showSeriesPreview(context, signals.entry.key),
         child: Row(
           children: [
             // KCard non ritaglia i figli: senza, la copertina copre gli
@@ -444,6 +446,8 @@ class _UpdatesSectionState extends State<_UpdatesSection> {
                 for (final signals in series)
                   KPress(
                     onTap: () => openSeries(context, signals.entry.key),
+                    onLongPress: () =>
+                        showSeriesPreview(context, signals.entry.key),
                     child: Padding(
                       padding: const EdgeInsets.symmetric(
                         horizontal: 12,
@@ -619,6 +623,8 @@ class _Shelf extends StatelessWidget {
                 child: SeriesCover(
                   signals: series[position],
                   onTap: () => openSeries(context, series[position].entry.key),
+                  onLongPress: () =>
+                      showSeriesPreview(context, series[position].entry.key),
                 ),
               ),
             ),

@@ -23,6 +23,10 @@ Uso: kagami-server [--data <cartella>] <comando>
   repair --user <email> [--site <id> | --keys k1,k2]
                                   mette in attesa la riparazione della libreria di un account (tutta,
                                   un sito o alcune serie); il server acceso la raccoglie entro un minuto
+  audit --user <email> [--site <id> | --keys k1,k2] [--repair] | --last
+                                  conta i capitoli interi con meno tavole del sito (una richiesta per
+                                  capitolo), come repair dal server acceso; esito nel log e in
+                                  audit.json, --last lo stampa; --repair li rimette anche in coda
   ping [--port P]                 esce con 0 se il server risponde (controllo di salute di Docker)
   probe [--json] [--canaries F] [--site ID] [--definition FILE] [--capture DIR] [--layers all]
                                   la sentinella: per ogni sito ricerca, serie, tavole e prima immagine
@@ -32,6 +36,10 @@ Uso: kagami-server [--data <cartella>] <comando>
                                   DIR/<sito>/<data>-guasto la cassetta di ogni sito non ok
                                   --layers all prova a parte ogni strato del sito (catalogo e incluso)
   idle                            esce con 0 se nessun account sta scaricando
+  health                          la salute in JSON, senza email (come GET /v2/health); esce con 1
+                                  se un controllo giornaliero acceso è fermo da più di 26 ore
+  sentry-test                     manda un evento di prova al DSN di KAGAMI_SENTRY_DSN e stampa la
+                                  risposta; esce con 1 senza DSN o se il servizio lo rifiuta
   browser                         Chromium nel contenitore kagami-browser, guidato dal server
                                   (KAGAMI_BROWSER); esce solo il proxy KAGAMI_BROWSER_PROXY
                                   (default kagami-server:9223)
@@ -52,6 +60,7 @@ Future<void> main(List<String> arguments) async {
   parser.addCommand('status');
   parser.addCommand('ping', ArgParser()..addOption('port'));
   parser.addCommand('idle');
+  parser.addCommand('health');
   parser.addCommand(
     'probe',
     ArgParser()
@@ -63,7 +72,17 @@ Future<void> main(List<String> arguments) async {
       ..addOption('layers', allowed: ['all']),
   );
   parser.addCommand('browser');
+  parser.addCommand('sentry-test');
   parser.addCommand('repair', ArgParser()..addOption('user')..addOption('site')..addOption('keys'));
+  parser.addCommand(
+    'audit',
+    ArgParser()
+      ..addOption('user')
+      ..addOption('site')
+      ..addOption('keys')
+      ..addFlag('repair', negatable: false)
+      ..addFlag('last', negatable: false),
+  );
   parser.addCommand(
     'update',
     ArgParser()
@@ -106,12 +125,18 @@ Future<void> main(List<String> arguments) async {
         await ping(paths, command.option('port'));
       case 'repair':
         await repairCommand(paths, command);
+      case 'audit':
+        await auditCommand(paths, command);
       case 'probe':
         exit(await probeCommand(paths, command));
       case 'idle':
         await idleCommand(paths);
+      case 'health':
+        exit(await healthCommand(paths));
       case 'browser':
         exit(await browserCommand(paths));
+      case 'sentry-test':
+        exit(await sentryTest(Platform.environment, say: stdout.writeln));
       case 'update':
         await updateCommand(command);
     }
@@ -167,7 +192,7 @@ Future<void> _status(ArchiveFiles files) async {
 }
 
 /// Scrive `repair.json` dell'account: il `serve` acceso lo raccoglie da sé.
-Future<void> repairCommand(ServerPaths paths, ArgResults command) async {
+Future<void> repairCommand(ServerPaths paths, ArgResults command, {RepairMode mode = RepairMode.repair}) async {
   final email = command.option('user')?.trim().toLowerCase();
   final site = command.option('site');
   final keys = command.option('keys');
@@ -184,8 +209,32 @@ Future<void> repairCommand(ServerPaths paths, ArgResults command) async {
     fail('--site è l\'id di uno dei siti: ${known.join(', ')}.'
         '${userSites == null ? ' I siti dell\'utente si conoscono dopo il primo giro del server: aspetta e riprova.' : ''}');
   }
-  final merged = await queueRepair(ArchiveFiles(paths.user(member.email).path), RepairRequest(site, list));
-  stdout.writeln('In attesa per ${member.email}: ${merged.all ? 'tutta la libreria' : merged.site != null ? 'il sito ${merged.site}' : '${merged.keys!.length} serie'}.');
+  final merged = await queueRepair(ArchiveFiles(paths.user(member.email).path), RepairRequest(site, list, mode));
+  stdout.writeln('In attesa per ${member.email} (${merged.mode.name}): ${merged.all ? 'tutta la libreria' : merged.site != null ? 'il sito ${merged.site}' : '${merged.keys!.length} serie'}.');
+}
+
+/// `audit`: una richiesta come `repair`, o con `--last` l'esito dell'ultima.
+Future<void> auditCommand(ServerPaths paths, ArgResults command) async {
+  if (!command.flag('last')) {
+    return repairCommand(paths, command, mode: command.flag('repair') ? RepairMode.pages : RepairMode.audit);
+  }
+  final email = command.option('user')?.trim().toLowerCase();
+  if (email == null || email.isEmpty) fail('Manca --user <email>.');
+  final (_, members) = await _members(paths);
+  final member = members.where((member) => member.email.toLowerCase() == email).firstOrNull;
+  if (member == null) fail('$email non è fra gli account del server (kagami-server users).');
+  final last = await readJsonFile(File(p.join(paths.user(member.email).path, auditFileName)));
+  if (last == null) fail('Nessun audit ancora finito per ${member.email}.');
+  for (final series in (last['series'] as List? ?? const []).whereType<Map>()) {
+    final short = (series['short'] as List? ?? const []).whereType<Map>();
+    stdout.writeln('${series['title']} (${series['key']})${series['error'] == null ? '' : ': ${series['error']}'}');
+    for (final chapter in short) {
+      stdout.writeln('  ${chapter['title']}: ${chapter['stored']} tavole su Drive, ${chapter['site']} sul sito');
+    }
+  }
+  stdout.writeln('${last['finishedAt']}${last['repair'] == true ? ' (con riparazione)' : ''} · '
+      '${last['seriesChecked']} serie, ${last['errors']} con errori');
+  stdout.writeln('Capitoli monchi: ${last['short']}');
 }
 
 /// La sentinella. Il catalogo è quello della cache del volume, aggiornato se
@@ -250,11 +299,24 @@ Future<int> probeCommand(ServerPaths paths, ArgResults command) async {
     }
     catalog?.close();
   }
+  // Una definizione provata da file è una prova di chi la corregge, non un guasto da riferire.
+  final reporter = definition == null ? ErrorReporter.fromEnvironment(Platform.environment) : null;
+  if (reporter != null) await reportProbe(reporter, results);
   if (asJson) {
     stdout.writeln(jsonEncode(probeReport(results,
         checkedAt: DateTime.now(), engine: catalogEngine, serial: catalog?.serial ?? 0)));
   }
   return results.any((result) => result.failed) ? 1 : 0;
+}
+
+Future<int> healthCommand(ServerPaths paths) async {
+  final setup = await AppliedSetup.load(paths);
+  final members = setup == null
+      ? const <Member>[]
+      : await Accounts(paths.users, owner: setup.owner, open: (_) => throw UnsupportedError('solo lettura')).list();
+  final health = await serverHealth([for (final member in members) paths.user(member.email)]);
+  stdout.writeln(jsonEncode(health));
+  return health['ok'] == true ? 0 : 1;
 }
 
 /// Per l'aggiornatore, che non ricrea il server a metà di un download.

@@ -1430,5 +1430,17 @@
   "sitesCatalogUse": "استخدام الفهرس",
   "sitesCatalogOff": "متوقف: تُعتمد المواقع المضمَّنة ومواقعك فقط، ولا يرسل التطبيق أي طلب شبكة لهذا الغرض.",
   "sitesCatalogIssue": "الإصدار {serial} بتاريخ {date}",
-  "sitesCatalogChecked": "آخر فحص: {when}"
+  "sitesCatalogChecked": "آخر فحص: {when}",
+  "networkStillOffline": "لا يوجد اتصال بعد. ستُعاد المحاولة تلقائيًا فور عودة الشبكة.",
+  "seriesChapterCachedOffline": "في الذاكرة المؤقتة: يُفتح دون اتصال",
+  "settingsStreamCacheTitle": "ذاكرة القراءة من المواقع",
+  "settingsStreamCacheNote": "تُحفظ اللوحات المقروءة من الموقع حتى {limit}، ثم يُحذف الفصل الأقدم فتحًا",
+  "settingsStreamPrefetchTitle": "التحميل المسبق ببيانات الجوال أيضًا",
+  "settingsStreamPrefetchNote": "لا يميّز التطبيق حاليًا بين Wi-Fi وبيانات الجوال ويحمّل الفصل التالي مسبقًا دائمًا؛ سيعمل هذا المفتاح عندما يصبح التمييز ممكنًا",
+  "previewOpenSeries": "فتح البطاقة",
+  "previewProgress": "قُرئ {read} من {total} فصلًا",
+  "previewNewChapters": "{count, plural, =1{فصل جديد واحد} other{{count} فصول جديدة}}",
+  "previewDownloadNext": "تنزيل الفصل التالي",
+  "previewLatestChapter": "الأحدث: الفصل {number}",
+  "previewResume": "متابعة · {chapter}"
 }

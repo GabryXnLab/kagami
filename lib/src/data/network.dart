@@ -28,10 +28,17 @@ import 'package:kagami_archive/drive.dart' show NetworkState;
 const EventChannel networkChannel = EventChannel('kagami/network');
 
 class NetworkMonitor implements NetworkState {
-  NetworkMonitor({Future<bool> Function()? probe, this.channel = networkChannel})
-      : _probe = probe ?? _defaultProbe;
+  NetworkMonitor({
+    Future<bool> Function()? probe,
+    this.channel = networkChannel,
+    @visibleForTesting this.resumeRetry = const Duration(seconds: 2),
+  }) : _probe = probe ?? _defaultProbe;
 
-  static final NetworkMonitor instance = NetworkMonitor();
+  /// Quello dell'app; i test ne mettono uno con la sonda in mano loro.
+  static NetworkMonitor instance = NetworkMonitor();
+
+  /// Quanto si aspetta, rientrando, prima di credere a una sonda fallita.
+  final Duration resumeRetry;
 
   final EventChannel? channel;
   final Future<bool> Function() _probe;
@@ -47,6 +54,10 @@ class NetworkMonitor implements NetworkState {
   Future<bool>? _checking;
   Timer? _retry;
   int _misses = 0;
+
+  /// Cresce a ogni controllo «da capo»: l'esito di una sonda più vecchia non
+  /// conta più.
+  int _generation = 0;
 
   /// Ascolta il sistema. Senza il canale — build Linux, test — resta la
   /// sonda, chiamata quando qualcosa fallisce.
@@ -67,13 +78,41 @@ class NetworkMonitor implements NetworkState {
   /// Chiede alla sonda com'è la rete adesso. Più richieste insieme ne fanno
   /// partire una sola.
   @override
-  Future<bool> check() => _checking ??= _run().whenComplete(() {
-        _checking = null;
-      });
+  Future<bool> check() => _checking ?? recheck();
 
-  Future<bool> _run() async {
+  /// Una sonda nuova anche se un'altra è in corso, e quella vecchia non conta
+  /// più. Serve quando chi chiede ha un motivo per non fidarsi di ciò che è
+  /// già partito: una sonda lanciata prima che l'app andasse in secondo piano
+  /// può restare appesa sui socket sospesi fino ai suoi timeout, e chi preme
+  /// «Riprova» non deve aspettarla né ereditarne il «no».
+  Future<bool> recheck({bool publishFailure = true}) {
+    final generation = ++_generation;
+    late final Future<bool> run;
+    run = _run(generation, publishFailure).whenComplete(() {
+      if (identical(_checking, run)) _checking = null;
+    });
+    return _checking = run;
+  }
+
+  /// L'app torna in primo piano. Mentre era sospesa il sistema può aver
+  /// bloccato la rete, i tentativi automatici si sono diradati fino a un
+  /// minuto, e lo stato «offline» resterebbe lì senza motivo: si controlla
+  /// subito, da capo. Appena rientrati la radio e i socket possono metterci
+  /// un attimo: una sonda fallita si riprova dopo [resumeRetry] prima di dire
+  /// «offline».
+  Future<bool> resumed() async {
+    _misses = 0;
+    _retry?.cancel();
+    _retry = null;
+    if (await recheck(publishFailure: false)) return true;
+    await Future<void>.delayed(resumeRetry);
+    return recheck();
+  }
+
+  Future<bool> _run(int generation, bool publishFailure) async {
     final ok = await _probe().catchError((Object _) => false);
-    _set(ok);
+    if (generation != _generation) return isOnline;
+    if (ok || publishFailure) _set(ok);
     return ok;
   }
 

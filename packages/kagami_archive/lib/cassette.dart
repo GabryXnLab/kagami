@@ -121,7 +121,7 @@ class Cassette {
 
 /// L'esito atteso di una cassetta (`expect.json`).
 class CassetteExpect {
-  const CassetteExpect({this.query, this.url, this.seriesId, this.title, this.minChapters, this.firstPage});
+  const CassetteExpect({this.query, this.url, this.seriesId, this.title, this.minChapters, this.firstPage, this.chapter, this.pages});
 
   final String? query;
   final String? url;
@@ -129,6 +129,13 @@ class CassetteExpect {
   final String? title;
   final int? minChapters;
   final String? firstPage;
+
+  /// Il capitolo di cui leggere le tavole (id del sito); senza, il primo.
+  final String? chapter;
+
+  /// Quante tavole deve dare quel capitolo, esatte: una riserva che dà
+  /// un'anteprima più corta è un guasto, non un capitolo.
+  final int? pages;
 
   static CassetteExpect load(Directory dir) {
     final Object? raw;
@@ -147,6 +154,8 @@ class CassetteExpect {
       title: text('title'),
       minChapters: map['minChapters'] is int ? map['minChapters'] as int : null,
       firstPage: text('firstPage'),
+      chapter: text('chapter'),
+      pages: map['pages'] is int ? map['pages'] as int : null,
     );
   }
 
@@ -159,6 +168,8 @@ class CassetteExpect {
       'title': ?title,
       'minChapters': ?minChapters,
       'firstPage': ?firstPage,
+      'chapter': ?chapter,
+      'pages': ?pages,
     };
     File('${dir.path}/expect.json').writeAsStringSync('${const JsonEncoder.withIndent('  ').convert(json)}\n');
   }

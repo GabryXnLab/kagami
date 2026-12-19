@@ -61,3 +61,34 @@ Fatti d'area spostati dal `CLAUDE.md` di root. Codice: `lib/src/ui/reader_screen
   visualizzazione e il formato non le prevede. Stanno però nel database insieme
   al resto, quindi il backup se le porta dietro; una serie senza impostazioni
   proprie eredita quelle predefinite, che sono l'ultima scelta fatta.
+- **L'avviso «senza connessione» è uno solo e sta subito sotto l'ultima tavola
+  arrivata.** Ogni fascia senza rete si registra in `OfflineRegistry`
+  (`reader_offline.dart`) e solo la prima della striscia mostra avviso e
+  «Riprova»; le successive restano nere. Prima ogni tavola mancante aveva il
+  suo avviso nel suo posto (di altezza stimata), quindi la distanza dall'ultima
+  tavola vista cambiava a caso e una fascia interna persa non lo mostrava. Alla
+  rete che torna `PageBandCache` riprova da sé (`_onNetwork`); a pagine
+  l'avviso resta centrato sulla tavola.
+
+## Lettura dal sito
+
+- **Come si apre.** Dalla scheda della serie, un capitolo che non è né sul telefono né su Drive
+  ma che il sito offre si tocca e si legge: le tavole arrivano da `SiteChapterStore`
+  (`lib/src/data/site_stream.dart`) mentre si legge, e finiscono in una cache su disco. Il
+  lettore (`reader_stream.dart`) si apre subito; la pagina della serie, che serve solo per
+  l'indirizzo del capitolo, si aspetta lì.
+- **Cache e tetto.** Una cartella per capitolo, con l'elenco delle tavole (`pages.json`). Il
+  tetto totale è in Impostazioni → Libreria (100 MB, 200 MB, 500 MB predefinito, 1 GB, 2 GB;
+  `streamCacheBytesProvider`, salvato fra le impostazioni): all'apertura del lettore e a ogni
+  capitolo chiuso `trim` butta capitoli interi, il meno recentemente aperto per primo, mai quello
+  in lettura né il precarico. Lo spazio occupato non si mostra: servirebbe scorrere tutta la cache.
+- **Offline.** Un capitolo con l'elenco e tutte le tavole in cache si apre senza rete e senza
+  chiedere al sito la pagina della serie (`isCachedOffline`). Nella scheda ha l'icona «in
+  cache» (`streamCachedChaptersProvider`, calcolata una volta per scheda e rifatta alla
+  chiusura del lettore).
+- **Precarico.** A tre tavole dalla fine parte il capitolo dopo. «Precarica anche con i dati»
+  (`streamPrefetchOnDataProvider`) vale solo su rete a consumo, e l'app oggi non distingue Wi-Fi
+  e dati: precarica sempre, l'interruttore è già salvato ma non ha ancora effetto.
+- **Cosa vince.** Lo scaricato (telefono o Drive) vince sempre sul sito: il capitolo
+  scaricato si legge da lì anche se è nella cache dello streaming, e l'icona «in cache» c'è solo
+  sui non scaricati.

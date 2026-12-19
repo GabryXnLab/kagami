@@ -5770,4 +5770,59 @@ class AppLocalizationsHi extends AppLocalizations {
   String sitesCatalogChecked(String when) {
     return 'आखिरी जाँच: $when';
   }
+
+  @override
+  String get networkStillOffline =>
+      'अभी भी कोई कनेक्शन नहीं है। नेटवर्क लौटते ही अपने आप फिर से कोशिश होगी।';
+
+  @override
+  String get seriesChapterCachedOffline => 'कैश में: बिना नेटवर्क के खुलता है';
+
+  @override
+  String get settingsStreamCacheTitle => 'साइट से पढ़ने का कैश';
+
+  @override
+  String settingsStreamCacheNote(String limit) {
+    return 'साइट से पढ़े पन्ने $limit तक रखे जाते हैं; उसके बाद सबसे पहले खोला गया अध्याय हटा दिया जाता है';
+  }
+
+  @override
+  String get settingsStreamPrefetchTitle =>
+      'मोबाइल डेटा पर भी पहले से लोड करें';
+
+  @override
+  String get settingsStreamPrefetchNote =>
+      'अभी ऐप Wi-Fi और मोबाइल डेटा में फ़र्क नहीं कर पाता और अगला अध्याय हमेशा पहले से लोड करता है; फ़र्क करना संभव होने पर यह स्विच काम करेगा';
+
+  @override
+  String get previewOpenSeries => 'विवरण खोलें';
+
+  @override
+  String previewProgress(int read, int total) {
+    return '$total में से $read अध्याय पढ़े';
+  }
+
+  @override
+  String previewNewChapters(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count नए अध्याय',
+      one: '1 नया अध्याय',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get previewDownloadNext => 'अगला डाउनलोड करें';
+
+  @override
+  String previewLatestChapter(String number) {
+    return 'नवीनतम: अध्याय $number';
+  }
+
+  @override
+  String previewResume(String chapter) {
+    return 'जारी रखें · $chapter';
+  }
 }

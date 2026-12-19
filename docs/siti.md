@@ -592,6 +592,15 @@ blocchi della stessa forma del blocco che la contiene.
   (sotto). Se falliscono tutte, l'errore è quello del blocco principale, con il
   suo guasto: è la forma che chi ha scritto il file considera giusta, e da lì
   si ripara.
+- **Tavole da una riserva:** la sonda le prende (e le segna), l'archiviatore no.
+  Una riserva di `chapter` può dare un'anteprima (MangaK, dicembre 2026: l'API
+  `/images` dava 3 tavole su 13) e il motore non ha un conteggio delle tavole
+  per accorgersene. `ChapterContent.reserve` dice quale riserva le ha date
+  (2 per la prima, come `chapter#2` nella traccia) e l'archiviatore rifiuta il
+  capitolo con un `ProviderChanged` (guasto `pages`, campo `chapter#n`), che il
+  giro conta come `ArchiveFailure.changed`: niente si scrive e il capitolo già
+  sulla destinazione resta com'è. Per archiviare di nuovo si ripara la via
+  principale.
 - **Stessa identità:** gli id che una riserva dà (dei capitoli, delle serie
   nella ricerca) devono essere gli stessi del principale, e le tavole lo stesso
   numero; un id diverso è un cambio d'identità silenzioso (`docs/malf.md`). Il

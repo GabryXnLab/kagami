@@ -35,6 +35,7 @@ import '../data/network.dart';
 import '../data/page_decoder.dart';
 import '../data/phone_tiles.dart';
 import '../data/reader_probe.dart';
+import '../data/site_stream.dart';
 import 'reader_metrics.dart';
 
 /// Quale fascia, di quale tavola, a quale larghezza.
@@ -249,6 +250,12 @@ class PageBandCache {
       _await(band, remote.fetch(path));
       return;
     }
+    // Una tavola di un sito si aspetta come una di Drive: un download non
+    // deve occupare il posto dell'unica decodifica.
+    if (isSiteAddress(path) && SiteChapterStore.instance?.peek(path) == null) {
+      _await(band, siteFileOf(path));
+      return;
+    }
     _decode(band);
   }
 
@@ -258,7 +265,7 @@ class PageBandCache {
     _pump();
   }
 
-  /// Una tavola di Drive che non è ancora sul telefono si aspetta fuori dal
+  /// Una tavola di Drive (o di un sito) che non è ancora sul telefono si aspetta fuori dal
   /// decodificatore, e senza passare davanti a nessuno: la scarica il
   /// precarico del lettore, in ordine di capitolo. Metterla in fila per la
   /// decodifica voleva dire fermare dietro a un download anche le fasce già
@@ -418,10 +425,11 @@ class PageBandCache {
   }
 
   /// Riprova adesso tutte le fasce perse per la rete. È ciò che succede
-  /// quando la rete torna, e quando l'utente tocca «Riprova».
-  void retryFailed() {
+  /// quando la rete torna, e quando l'utente tocca «Riprova»; con [which]
+  /// quelle col suo errore (la verifica del sito, appena superata).
+  void retryFailed([bool Function(Object? error) which = isNetworkFailure]) {
     for (final band in _bands.values.toList(growable: false)) {
-      if (!isNetworkFailure(band.error)) continue;
+      if (!which(band.error)) continue;
       band.retry?.cancel();
       band.retry = null;
       _again(band);

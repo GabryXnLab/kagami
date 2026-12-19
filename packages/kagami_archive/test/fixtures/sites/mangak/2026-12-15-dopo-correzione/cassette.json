@@ -1,0 +1,29 @@
+{
+  "recordedAt": "2026-12-15T10:01:36.477825Z",
+  "entries": {
+    "https://api.mangak.io/titles/search?q=solo+leveling&limit=10": {
+      "status": 200,
+      "contentType": "application/json",
+      "file": "2e32a8db606f.json"
+    },
+    "https://mangak.io/VYPXzEYz-solo-leveling": {
+      "status": 404,
+      "contentType": ""
+    },
+    "https://mangak.io/titles/VYPXzEYz-solo-leveling": {
+      "status": 200,
+      "contentType": "text/html",
+      "file": "817c235306df.html"
+    },
+    "https://api.mangak.io/titles/VYPXzEYz/chapters?cv=1797322633964": {
+      "status": 200,
+      "contentType": "application/json",
+      "file": "6ac7c39d6029.json"
+    },
+    "https://mangak.io/titles/VYPXzEYz-solo-leveling/DVM9kXwY-chapter-0-1": {
+      "status": 200,
+      "contentType": "text/html",
+      "file": "a7e9218a4e02.html"
+    }
+  }
+}

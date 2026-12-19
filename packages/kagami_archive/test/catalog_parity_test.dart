@@ -230,18 +230,33 @@ void main() {
     final site = _site('mangak');
     const url = 'https://mangak.io/test-series';
 
-    test('engine 9 e link', () {
-      expect(siteMinEngine(site.definition), (engine: 9, key: 'fallback'));
+    test('engine 8 e link', () {
+      expect(siteMinEngine(site.definition), (engine: 8, key: 'expect'));
       expect(site.id, dart.id);
       expect(site.home, dart.home);
       expect(site.accepts(url), isTrue);
       expect(site.accepts('https://mangak.io/test-series/chapter-1'), isFalse);
       expect(site.seriesOfChapter('https://mangak.io/test-series/chapter-1'), url);
       expect(site.canonical('https://mangak.io/test-series/'), dart.canonical(url));
-      for (final host in ['rx.resmk.org', 'rx.qvzre.org', 'api.mangak.io']) {
+      for (final host in ['rx.resmk.org', 'rx.qvzre.org', 'tx.tvzkf.org', 'tx.tvzkj.org', 'api.mangak.io', 'tx.tvzk.org', 'rx.tvzkf.org']) {
         expect(site.allowedHost(Uri.parse('https://$host/x')), dart.allowedHost(Uri.parse('https://$host/x')), reason: host);
       }
       expect(site.allowedHost(Uri.parse('https://example.com/x')), isFalse);
+    });
+
+    // Dicembre 2026: il sito passa a `/titles/<id>-<slug>/<id>-<capitolo>`, e
+    // i link vecchi delle librerie restano validi.
+    test('link sotto /titles', () {
+      const series = 'https://mangak.io/titles/VYPXzEYz-solo-leveling';
+      const chapter = '$series/PDm90OnD-chapter-202';
+      for (final provider in <Provider>[dart, site]) {
+        expect(provider.accepts(series), isTrue, reason: provider.origin.name);
+        expect(provider.accepts(chapter), isFalse, reason: provider.origin.name);
+        expect(provider.seriesOfChapter(series), isNull, reason: provider.origin.name);
+        expect(provider.accepts(provider.seriesOfChapter(chapter)!), isTrue, reason: provider.origin.name);
+      }
+      expect(dart.seriesOfChapter(chapter), series);
+      expect(site.canonical(url), url);
     });
 
     test('serie e capitoli', () async {
@@ -353,24 +368,17 @@ void main() {
       await _sameSeries(dart, site, cached, url);
     });
 
-    test('le tavole di __NEXT_DATA__ mancano: vince la riserva sulle API, e la traccia lo dice', () async {
+    // Dicembre 2026: la riserva `api.mangak.io/.../images` dava solo le prime
+    // 3 tavole (un'anteprima) e i capitoli finivano monchi su Drive. Senza le
+    // tavole della pagina il capitolo è un guasto, per tutti e due i motori.
+    test('le tavole di __NEXT_DATA__ mancano: guasto, nessuna anteprima dalle API', () async {
       final http = FakeMangaK();
       final series = await dart.fetchSeries(url, http);
       final fromSite = await site.fetchSeries(url, _ApiAsGet(http));
-      expect(fromSite.chapters.first.metadata['titleId'], 'S1');
       final changed = _NoPages(http);
       await expectLater(dart.fetchPages(series.chapters.first, changed), throwsA(isA<ProviderChanged>()));
-      final trace = SiteTrace();
-      final content = await trace.run(() => site.fetchPages(fromSite.chapters.first, _ApiAsGet(changed)));
-      final expected = await dart.fetchPages(series.chapters.first, http);
-      // L'API dà solo gli indirizzi: le misure le legge poi l'archivio dall'immagine.
-      expect([for (final page in content.pages) page.url], [for (final page in expected.pages) page.url]);
-      expect(trace.degraded, ['chapter#2']);
-      // Con la pagina buona vince il principale, misure comprese.
-      final clean = SiteTrace();
-      final principal = await clean.run(() => site.fetchPages(fromSite.chapters.first, _ApiAsGet(http)));
-      expect(_pages(principal), _pages(expected));
-      expect(clean.degraded, isEmpty);
+      await expectLater(site.fetchPages(fromSite.chapters.first, _ApiAsGet(changed)), throwsA(isA<ProviderChanged>()));
+      expect(site.definition['chapter'], isNot(contains('fallback')));
     });
 
     test('un capitolo fuori dalla serie non passa', () async {

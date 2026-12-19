@@ -84,7 +84,7 @@ Nessun valore personale nel codice: backend (indirizzo e chiave), DSN di Sentry,
 firma, segreto del client «Web» e indirizzi del server sono di chi compila o di chi installa,
 e arrivano da file fuori da git, da `--dart-define` o dalle variabili del server.
 Le note di una macchina o di un manutentore vanno in `CLAUDE.local.md`, che git
-ignora.
+ignora. Unica eccezione: la comunità ufficiale (`docs/social.md`), a indirizzo e chiave anon pubblici fissi nell'app; il suo schema sta solo in `backend/social/`, fuori dal repo pubblico.
 
 ## Struttura
 

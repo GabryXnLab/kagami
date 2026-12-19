@@ -9,12 +9,14 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:kagami_archive/drive.dart' show isNetworkFailure;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../archive/repair.dart' show siteRecoveryProvider;
 import '../data/notifications.dart';
 import '../data/share_intake.dart';
 import '../data/catalog_sync.dart';
+import '../data/network.dart';
 import '../data/user_sites.dart';
 import '../l10n.dart';
 import '../providers.dart';
@@ -135,6 +137,7 @@ class _AppShellState extends ConsumerState<AppShell>
       return;
     }
     if (state != AppLifecycleState.resumed) return;
+    unawaited(_networkResumed());
     // Il giro programmato può essere passato mentre l'app era chiusa.
     unawaited(ref.read(folderSyncRunProvider.notifier).refresh());
     // Drive non ha una `stat()` da un millisecondo: si rilegge solo se
@@ -153,6 +156,27 @@ class _AppShellState extends ConsumerState<AppShell>
   }
 
   DateTime? _reloadedAt;
+
+  /// Rientrando la rete si ricontrolla da capo; se c'è, ciò che diceva
+  /// «nessuna connessione» si rilegge anche quando lo stato non era mai
+  /// passato a «offline» — la lettura può essere fallita su un socket rimasto
+  /// sospeso mentre la sonda diceva di sì — e quindi il ritorno della rete non
+  /// arriverebbe a nessuno.
+  Future<void> _networkResumed() async {
+    if (!await NetworkMonitor.instance.resumed() || !mounted) return;
+    final reloaded = _reloadedAt;
+    if (reloaded != null && DateTime.now().difference(reloaded) < const Duration(seconds: 5)) return;
+    if (!_offlineShown()) return;
+    _reloadedAt = DateTime.now();
+    reloadLibrary(ref);
+  }
+
+  /// Se la libreria sta dicendo «nessuna connessione», intera o in una riga.
+  bool _offlineShown() {
+    final catalog = ref.read(libraryCatalogProvider);
+    if (catalog case AsyncError(:final error) when isNetworkFailure(error)) return true;
+    return catalog.value?.notices.any(isNetworkFailure) ?? false;
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -226,7 +250,7 @@ class _AppShellState extends ConsumerState<AppShell>
       final now = DateTime.now();
       final recent = _reloadedAt != null &&
           now.difference(_reloadedAt!) < const Duration(minutes: 1);
-      if (recent && !drive.fromSnapshot) return;
+      if (recent && !drive.fromSnapshot && !_offlineShown()) return;
       _reloadedAt = now;
       reloadLibrary(ref);
     });

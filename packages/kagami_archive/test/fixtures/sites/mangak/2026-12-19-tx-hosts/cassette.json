@@ -1,0 +1,24 @@
+{
+  "recordedAt": "2026-12-19T10:57:04.849690Z",
+  "entries": {
+    "https://mangak.io/Z8akwoDd-infinite-mage": {
+      "status": 404,
+      "contentType": ""
+    },
+    "https://mangak.io/titles/Z8akwoDd-infinite-mage": {
+      "status": 200,
+      "contentType": "text/html",
+      "file": "ac97297aa746.html"
+    },
+    "https://api.mangak.io/titles/Z8akwoDd/chapters?cv=1797674830952": {
+      "status": 200,
+      "contentType": "application/json",
+      "file": "105d21f2b86e.json"
+    },
+    "https://mangak.io/titles/Z8akwoDd-infinite-mage/j81vxA6Y-chapter-132": {
+      "status": 200,
+      "contentType": "text/html",
+      "file": "fd146890a4a2.html"
+    }
+  }
+}

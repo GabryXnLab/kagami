@@ -11,6 +11,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:kagami_archive/audit.dart';
 import 'package:kagami_archive/declarative.dart';
 import 'package:kagami_archive/drive.dart';
 import 'package:kagami_archive/elsewhere.dart';
@@ -18,6 +19,7 @@ import 'package:kagami_archive/health.dart';
 import 'package:kagami_archive/http.dart';
 import 'package:kagami_archive/image_tools.dart';
 import 'package:kagami_archive/jobs.dart';
+import 'package:kagami_archive/model.dart' show SiteFault;
 import 'package:kagami_archive/manual.dart' show manualProvider;
 import 'package:kagami_archive/providers.dart' show PageBrowser, Provider, SuppliedPages, builtInProviders, providers, selectProvider, withUserProviderSource;
 import 'package:kagami_archive/repair.dart';
@@ -26,6 +28,7 @@ import 'package:kagami_archive/stores.dart';
 import 'package:kagami_archive/tracking.dart';
 import 'package:path/path.dart' as p;
 
+import 'alerts.dart';
 import 'catalog.dart';
 
 /// La rete del server: c'è. Un errore è un guasto di quel momento, e il giro
@@ -270,10 +273,25 @@ Future<Set<String>?> readSiteIds(String directory) async {
   };
 }
 
+/// Cosa fa una [RepairRequest]: ripara (`repair`), conta i capitoli monchi
+/// senza scrivere (`audit`), o ripara contandoli e rimettendoli in coda
+/// (`pages`, `kagami-server audit --repair`).
+enum RepairMode { repair, audit, pages }
+
+/// Il controllo quotidiano dell'account, scelte ed esito ([ServerCheck]).
+const String checkFileName = 'check.json';
+
+/// L'esito dell'ultimo `audit` nella cartella dell'utente.
+const String auditFileName = 'audit.json';
+
+/// Il campione dell'audit nel controllo giornaliero: quando è passata ogni
+/// serie e quanto è costato l'ultimo giro.
+const String integrityFileName = 'integrity.json';
+
 /// La riparazione in attesa. [site] e [keys] nulli vogliono dire tutta la
 /// libreria.
 class RepairRequest {
-  RepairRequest(this.site, this.keys);
+  RepairRequest(this.site, this.keys, [this.mode = RepairMode.repair]);
 
   /// `null` se il file manca o non si legge: una richiesta rovinata non deve
   /// bloccare il giro.
@@ -284,31 +302,39 @@ class RepairRequest {
     return RepairRequest(
       site is String ? site : null,
       keys is List ? {...keys.whereType<String>()} : null,
+      RepairMode.values.where((mode) => mode.name == json['mode']).firstOrNull ?? RepairMode.repair,
     );
   }
 
   final String? site;
   final Set<String>? keys;
+  final RepairMode mode;
 
   bool get all => site == null && keys == null;
 
-  Map<String, Object?> toJson() => {'site': ?site, if (keys != null) 'keys': [...keys!]..sort()};
+  Map<String, Object?> toJson() => {
+        'site': ?site,
+        if (keys != null) 'keys': [...keys!]..sort(),
+        if (mode != RepairMode.repair) 'mode': mode.name,
+      };
 
   bool sameAs(RepairRequest other) =>
+      mode == other.mode &&
       site == other.site &&
       (keys == null ? other.keys == null : other.keys != null && keys!.length == other.keys!.length && keys!.containsAll(other.keys!));
 
   /// Regola semplice: le stesse chiavi si uniscono, lo stesso sito resta lui;
   /// ogni altra combinazione (due siti, sito e chiavi, o tutta la libreria)
   /// diventa tutta la libreria, che è l'unione e costa solo qualche serie in
-  /// più riletta.
+  /// più riletta. Due modi diversi diventano `pages`, che ripara e conta.
   RepairRequest merge(RepairRequest other) {
-    if (all || other.all) return RepairRequest(null, null);
-    if (site != null && site == other.site) return this;
+    final mode = this.mode == other.mode ? this.mode : RepairMode.pages;
+    if (all || other.all) return RepairRequest(null, null, mode);
+    if (site != null && site == other.site) return RepairRequest(site, null, mode);
     final mine = keys;
     final theirs = other.keys;
-    if (mine != null && theirs != null) return RepairRequest(null, {...mine, ...theirs});
-    return RepairRequest(null, null);
+    if (mine != null && theirs != null) return RepairRequest(null, {...mine, ...theirs}, mode);
+    return RepairRequest(null, null, mode);
   }
 }
 
@@ -335,8 +361,20 @@ class ServerWorker implements JobControl {
     this.sitesMaxAge = const Duration(minutes: 5),
     this.elsewhereDelay = const Duration(seconds: 2),
     this.catalog,
+    this.alerts,
+    this.auditSample = 3,
     this.log = _stderr,
   });
+
+  /// Gli eventi per il servizio degli errori (`KAGAMI_SENTRY_DSN`); `null`, spento.
+  final ServerAlerts? alerts;
+
+  /// Quante serie in corso passano dall'audit dopo ogni controllo riuscito.
+  final int auditSample;
+
+  /// Il guasto dell'ultimo `ProviderChanged` di ogni sito nel giro, per l'evento
+  /// del lavoro che l'esito scrive subito dopo.
+  final Map<String, SiteFault?> _faults = {};
 
   /// Il catalogo dei siti, se configurato: si ricontrolla prima di ogni giro e
   /// di ogni controllo (`docs/catalogo.md`, «Quando si ricontrolla»).
@@ -603,8 +641,9 @@ class ServerWorker implements JobControl {
         continue;
       }
       _alive = DateTime.now();
+      final alerts = this.alerts;
       final end = await ArchiveRunner(
-        files,
+        alerts == null ? files : _ReportingFiles(files, (outcome) => _reportOutcome(alerts, outcome)),
         environment,
         // Una riparazione in attesa ferma il giro fra un capitolo e l'altro: il
         // lavoro resta in coda e riprende dopo.
@@ -613,8 +652,20 @@ class ServerWorker implements JobControl {
           _alive = DateTime.now();
           _running = status.state == ArchiveState.running ? status.jobId : null;
         },
-        onError: (error, stack) async => log('Errore nel giro: $error\n$stack'),
+        onError: (error, stack) async {
+          log('Errore nel giro: $error\n$stack');
+          await alerts?.crashed(error, stack);
+        },
+        // Solo per ricordare il guasto: `false` lascia al giro ciò che fa
+        // sempre (sito rotto, lavoro finito con l'errore).
+        onProviderChanged: alerts == null
+            ? null
+            : (site, error) async {
+                _faults[site] = error.fault;
+                return false;
+              },
       ).run();
+      _faults.clear();
       _alive = null;
       _running = null;
       final cancelling = _cancelling;
@@ -650,7 +701,36 @@ class ServerWorker implements JobControl {
     _repairing = true;
     final target = ArchiveTarget(destination: ArchiveDestination.drive, folderId: folderId);
     _alive = DateTime.now();
+    void progress(int done, int total, String title) {
+      _alive = DateTime.now();
+      unawaited(files.writeStatus(ArchiveStatus(
+        state: ArchiveState.running,
+        jobId: 'repair',
+        title: title,
+        total: total,
+        done: done,
+        message: '$title (${done + 1}/$total)',
+      )));
+    }
+
     try {
+      if (request.mode == RepairMode.audit) {
+        final outcomes = await auditLibrary(
+          store: environment.storeFor(target),
+          httpFor: (provider) => environment.httpFor(provider),
+          browser: browser,
+          only: request.keys,
+          site: request.site,
+          cancelled: () => _closed,
+          progress: progress,
+        );
+        await _writeAudit(request, [
+          for (final outcome in outcomes)
+            (key: outcome.key, title: outcome.title, checked: outcome.checked, short: outcome.short, error: outcome.error),
+        ]);
+        if (!_closed) await _forgetRepair(request);
+        return true;
+      }
       final outcomes = await repairLibrary(
         store: environment.storeFor(target),
         httpFor: (provider) => environment.httpFor(provider),
@@ -664,20 +744,21 @@ class ServerWorker implements JobControl {
         only: request.keys,
         site: request.site,
         cancelled: () => _closed,
-        progress: (done, total, title) {
-          _alive = DateTime.now();
-          unawaited(files.writeStatus(ArchiveStatus(
-            state: ArchiveState.running,
-            jobId: 'repair',
-            title: title,
-            total: total,
-            done: done,
-            message: '$title (${done + 1}/$total)',
-          )));
+        progress: progress,
+        pages: request.mode == RepairMode.pages,
+        onOutcome: (outcome) async {
+          await files.remember(outcome.toArchiveOutcome());
+          final error = outcome.error;
+          if (error != null) await alerts?.repairFailed(outcome.key, outcome.title, error);
         },
-        onOutcome: (outcome) => files.remember(outcome.toArchiveOutcome()),
       );
       log('Riparazione: ${outcomes.length} serie, ${outcomes.where((o) => o.error != null).length} con errori.');
+      if (request.mode == RepairMode.pages) {
+        await _writeAudit(request, [
+          for (final outcome in outcomes)
+            (key: outcome.key, title: outcome.title, checked: null, short: outcome.short ?? const [], error: outcome.error),
+        ]);
+      }
       if (!_closed) await _forgetRepair(request);
       return true;
     } on ProviderOffline {
@@ -696,6 +777,42 @@ class ServerWorker implements JobControl {
       await files.writeStatus(const ArchiveStatus());
       if ((await files.jobs()).isNotEmpty) wake();
     }
+  }
+
+  /// L'esito di un audit in `audit.json` e nel log, con la riga
+  /// «Capitoli monchi: N». Nel file solo le serie con monchi o errori.
+  Future<void> _writeAudit(
+    RepairRequest request,
+    List<({String key, String title, int? checked, List<ShortChapter> short, String? error})> outcomes,
+  ) async {
+    final total = outcomes.fold(0, (sum, outcome) => sum + outcome.short.length);
+    final errors = outcomes.where((outcome) => outcome.error != null).length;
+    await writeAtomically(File(p.join(files.directory.path, auditFileName)), utf8.encode(const JsonEncoder.withIndent('  ').convert({
+      'finishedAt': DateTime.now().toUtc().toIso8601String(),
+      'repair': request.mode == RepairMode.pages,
+      'site': ?request.site,
+      if (request.keys != null) 'keys': request.keys!.length,
+      'seriesChecked': outcomes.length,
+      if (request.mode == RepairMode.audit)
+        'chaptersChecked': outcomes.fold(0, (sum, outcome) => sum + (outcome.checked ?? 0)),
+      'short': total,
+      'errors': errors,
+      'series': [
+        for (final outcome in outcomes)
+          if (outcome.short.isNotEmpty || outcome.error != null)
+            {
+              'key': outcome.key,
+              'title': outcome.title,
+              'short': [for (final chapter in outcome.short) chapter.toJson()],
+              'error': ?outcome.error,
+            },
+      ],
+    })));
+    for (final outcome in outcomes) {
+      if (outcome.short.isNotEmpty) log('  ${outcome.title}: ${outcome.short.length} capitoli monchi');
+    }
+    log('Capitoli monchi: $total (${outcomes.length} serie, $errors con errori)'
+        '${request.mode == RepairMode.pages && total > 0 ? ', rimessi in coda' : ''}.');
   }
 
   /// Cancella il file solo se è ancora la richiesta appena eseguita: se il
@@ -883,7 +1000,7 @@ class ServerWorker implements JobControl {
     }
   }
 
-  File get _checkFile => File(p.join(files.directory.path, 'check.json'));
+  File get _checkFile => File(p.join(files.directory.path, checkFileName));
 
   @override
   Future<ServerCheck> checkSettings() async {
@@ -954,8 +1071,12 @@ class ServerWorker implements JobControl {
     }
   }
 
-  void _retryCheck(String why) {
+  Future<void> _retryCheck(String why) async {
     log('Controllo: $why, si riprova fra ${checkRetry.inMinutes} minuti.');
+    final last = (await checkSettings()).checkedAt;
+    if (last != null && DateTime.now().difference(last) > checkTooOld) {
+      await alerts?.checkFailed('not-done', '$why; l\'ultimo riuscito è del ${last.toUtc().toIso8601String()}');
+    }
     _retryTimer?.cancel();
     if (!_closed) _retryTimer = Timer(checkRetry, () => unawaited(checkNow()));
   }
@@ -994,6 +1115,7 @@ class ServerWorker implements JobControl {
       log('Ferme alla verifica del sito, da passare dall\'app: ${report.gated.length}.');
     }
     await files.recordGated(report.gated, only: only);
+    await alerts?.gated(await files.gated());
     return report;
   }
 
@@ -1006,20 +1128,89 @@ class ServerWorker implements JobControl {
     try {
       report = await _sweep(settings, browser: browser);
     } on ProviderOffline {
-      _retryCheck('rete assente');
+      await _retryCheck('rete assente');
       return;
     } on DriveException catch (error) {
-      _retryCheck('Drive non risponde ($error)');
+      await _retryCheck('Drive non risponde ($error)');
       return;
+    } on Object catch (error, stack) {
+      await alerts?.checkFailed('crash', '${error.runtimeType}', error: error, stack: stack);
+      rethrow;
     }
+    final gated = {for (final entry in report.gated) entry.title};
+    await alerts?.checkSeriesFailed([for (final entry in report.failed) if (!gated.contains(entry.title)) entry]);
     await _saveCheck((await checkSettings()).copyWith(
       checkedAt: DateTime.now(),
       checked: report.checked,
       queued: report.queued.length,
       failed: report.failed.length,
     ));
+    await _auditTurn(settings);
     if (settings.elsewhere && folder?.call() != null) _elsewhereOwed = true;
     wake();
+  }
+
+  File get _integrityFile => File(p.join(files.directory.path, integrityFileName));
+
+  /// Il campione a rotazione dell'audit, in sola lettura (`docs/server.md`,
+  /// «Controllo giornaliero»): rete o Drive che mancano lo saltano.
+  Future<void> _auditTurn(ServerCheck settings) async {
+    final folderId = folder?.call();
+    if (folderId == null || auditSample <= 0 || _closed) return;
+    final state = await readJsonFile(_integrityFile);
+    final last = <String, DateTime>{
+      for (final MapEntry(:key, :value) in ((state?['checkedAt'] as Map?) ?? const {}).entries)
+        '$key': ?DateTime.tryParse('$value'),
+    };
+    final followed = [
+      for (final entry in await Tracking(files.ongoing).load())
+        if (!settings.unfollowed.contains(entry.key)) entry.key,
+    ];
+    final turn = auditTurn(followed, last, auditSample);
+    if (turn.isEmpty) return;
+    final counted = <CountedHttp>[];
+    final List<AuditOutcome> outcomes;
+    try {
+      outcomes = await auditLibrary(
+        store: environment.storeFor(ArchiveTarget(destination: ArchiveDestination.drive, folderId: folderId)),
+        httpFor: (provider) {
+          final http = CountedHttp(environment.httpFor(provider));
+          counted.add(http);
+          return http;
+        },
+        browser: browser,
+        only: turn.toSet(),
+        cancelled: () => _closed,
+      );
+    } on ProviderOffline {
+      log('Integrità: rete assente, campione saltato.');
+      return;
+    } on DriveException catch (error) {
+      log('Integrità: Drive non risponde ($error), campione saltato.');
+      return;
+    }
+    final now = DateTime.now();
+    for (final key in turn) {
+      last[key] = now;
+    }
+    final requests = counted.fold(0, (sum, http) => sum + http.requests);
+    final short = outcomes.fold(0, (sum, outcome) => sum + outcome.short.length);
+    final keep = followed.toSet();
+    await writeAtomically(_integrityFile, utf8.encode(jsonEncode({
+      'checkedAt': {
+        for (final MapEntry(:key, :value) in last.entries)
+          if (keep.contains(key)) key: value.toUtc().toIso8601String(),
+      },
+      'last': {
+        'at': now.toUtc().toIso8601String(),
+        'series': outcomes.length,
+        'requests': requests,
+        'short': short,
+        'errors': outcomes.where((outcome) => outcome.error != null).length,
+      },
+    })));
+    log('Integrità: ${outcomes.length} serie, $requests richieste, $short capitoli monchi.');
+    await alerts?.shortChapters(outcomes);
   }
 
   @override
@@ -1099,5 +1290,35 @@ class ServerWorker implements JobControl {
     } on Object {
       return url;
     }
+  }
+
+  Future<void> _reportOutcome(ServerAlerts alerts, ArchiveOutcome outcome) async {
+    if (outcome.ok) return;
+    final url = outcome.url;
+    final site = url == null ? null : _siteOf(url);
+    await alerts.jobFailed(outcome, fault: site == null ? null : _faults.remove(site));
+  }
+
+  static String? _siteOf(String url) {
+    try {
+      return selectProvider(url).id;
+    } on Object {
+      return null;
+    }
+  }
+}
+
+/// I file della coda per il giro, con in più l'esito di ogni lavoro passato a
+/// [onOutcome] appena scritto: l'`ArchiveRunner` non ha un'altra uscita per gli
+/// esiti, e il pacchetto non sa niente del servizio degli errori.
+class _ReportingFiles extends ArchiveFiles {
+  _ReportingFiles(ArchiveFiles of, this.onOutcome) : super(p.dirname(of.directory.path));
+
+  final Future<void> Function(ArchiveOutcome outcome) onOutcome;
+
+  @override
+  Future<void> remember(ArchiveOutcome outcome) async {
+    await super.remember(outcome);
+    await onOutcome(outcome);
   }
 }

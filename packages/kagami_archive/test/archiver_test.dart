@@ -16,6 +16,7 @@ import 'package:kagami_archive/providers/coffeemanga.dart';
 import 'package:kagami_archive/providers/mangak.dart';
 import 'package:kagami_archive/stores.dart';
 import 'package:kagami_archive/drive.dart';
+import 'package:kagami_archive/http.dart';
 import 'package:path/path.dart' as p;
 
 import 'archive_fakes.dart';
@@ -624,5 +625,70 @@ void main() {
       // Una seconda volta non c'è più niente da togliere, e non è un errore.
       await store().removeSeries(result.folder, 'mangak:S1');
     });
+
+    // MangaK, dicembre 2026: la via principale delle tavole cade, la riserva
+    // dà 3 tavole su 13 e il capitolo finiva su Drive come intero.
+    List<String> thirteen(String host) => [for (var i = 1; i <= 13; i++) 'https://rx.qvzre.org/$host/$i.webp'];
+
+    test('le tavole da una riserva non diventano un capitolo, e quello su Drive resta', () async {
+      http.addChapter(3, 'Chapter 3', 'C3', thirteen('j81vxA6Y'));
+      series = await provider.fetchSeries('https://mangak.io/test-series', http);
+      final first = await local(store: store()).download(series, ids: {'3'});
+      final chapter = '${first.folder}/chapters/0003 - Chapter 3 [C3]';
+      final before = drive.read('$chapter/chapter.json');
+      final requests = http.imageRequests.length;
+      final reserved = Archiver(
+        provider: _Reserve(provider, keep: 3),
+        http: http,
+        store: store(),
+        scratch: Directory(p.join(temporary.path, 'scratch')),
+        images: images,
+        delay: Duration.zero,
+      );
+      final again = await reserved.download(series, ids: {'3'});
+      expect(again.failed.single.changed, isTrue);
+      expect(again.failed.single.error, contains('riserva'));
+      expect(http.imageRequests.length, requests);
+      expect(drive.read('$chapter/chapter.json'), before);
+      // Neanche un capitolo nuovo nasce da una riserva.
+      final fresh = await local(store: store()).download(series, ids: {'1'});
+      final none = await reserved.download(series, ids: {'2'});
+      expect(none.failed.single.changed, isTrue);
+      expect(drive.namesIn('${fresh.folder}/chapters'), ['0001 - Chapter 1 [C1]', '0003 - Chapter 3 [C3]']);
+    });
+
+    test('un capitolo su Drive con meno tavole di quelle che il sito elenca adesso si riscarica', () async {
+      // Le 3 tavole dell'anteprima stavano su un altro indirizzo (l'API /images).
+      http.addChapter(3, 'Chapter 3', 'C3', thirteen('preview').take(3).toList());
+      series = await provider.fetchSeries('https://mangak.io/test-series', http);
+      final first = await local(store: store()).download(series, ids: {'3'});
+      final chapter = '${first.folder}/chapters/0003 - Chapter 3 [C3]';
+      expect((driveJson(drive, '$chapter/chapter.json')['pages'] as List), hasLength(3));
+      http.urls[3] = thirteen('j81vxA6Y');
+      for (final url in http.urls[3]!) {
+        http.images[url] = webp(80, 120, url);
+      }
+      final again = await local(store: store()).download(series, ids: {'3'});
+      expect(again.failed, isEmpty);
+      expect((again.pagesDownloaded, again.pagesSkipped), (13, 0));
+      final manifest = driveJson(drive, '$chapter/chapter.json');
+      expect(manifest['complete'], isTrue);
+      expect([for (final page in manifest['pages'] as List) (page as Map)['source']], http.urls[3]);
+      expect(drive.namesIn(chapter), hasLength(14));
+    });
   });
+}
+
+/// [inner] con le tavole che arrivano da una riserva, ridotte a [keep].
+class _Reserve extends MangaK {
+  _Reserve(this.inner, {required this.keep});
+
+  final MangaK inner;
+  final int keep;
+
+  @override
+  Future<ChapterContent> fetchPages(Chapter chapter, ProviderHttp http) async {
+    final content = await inner.fetchPages(chapter, http);
+    return ChapterContent(content.pages.take(keep).toList(), content.metadata, reserve: 2);
+  }
 }

@@ -362,7 +362,7 @@ class LibraryNotices extends ConsumerWidget {
             Expanded(
               child: Text(message, style: KagamiType.body(13, height: 1.4)),
             ),
-            TextButton(onPressed: onPressed, child: Text(action)),
+            KRetryButton(label: action, onPressed: onPressed),
           ],
         ),
       ),
@@ -371,7 +371,11 @@ class LibraryNotices extends ConsumerWidget {
 }
 
 /// Cosa dire di un problema di una sorgente, e come rimediarvi.
-(String, String, VoidCallback) noticeOf(
+/// L'azione di un avviso: finché non finisce il suo pulsante gira
+/// ([KRetryButton]).
+typedef NoticeAction = Future<void> Function();
+
+(String, String, NoticeAction) noticeOf(
   BuildContext context,
   WidgetRef ref,
   Object notice,
@@ -380,35 +384,53 @@ class LibraryNotices extends ConsumerWidget {
       DriveAuthRequired() => (
           currentL10n().driveNoticeAuthRequired,
           currentL10n().driveAuthorize,
-          () => authorizeDrive(context, ref),
+          _now(() => authorizeDrive(context, ref)),
         ),
       DriveSignedOut() => (
           notice.toString(),
           currentL10n().driveSignIn,
-          () => ref.read(cloudAccountProvider.notifier).signIn(),
+          _now(() => ref.read(cloudAccountProvider.notifier).signIn()),
         ),
       DriveOffline() => (
           currentL10n().driveNoticeOffline,
           currentL10n().driveRetry,
-          () async {
-            if (await NetworkMonitor.instance.check()) reloadLibrary(ref);
-          },
+          () => retryOffline(context, () => _reload(ref)),
         ),
       DriveException(:final message) => (
           currentL10n().driveNoticeError(message),
           currentL10n().driveRetry,
-          () => reloadLibrary(ref),
+          () => _reload(ref),
         ),
       SourceUnavailable(:final sourceId, :final state) => _sourceNotice(context, ref, sourceId, state),
       LibraryException(:final problem) => (
           problem.message,
           currentL10n().driveRetry,
-          () => reloadLibrary(ref),
+          () => _reload(ref),
         ),
-      _ => ('$notice', currentL10n().driveRetry, () => reloadLibrary(ref)),
+      _ => ('$notice', currentL10n().driveRetry, () => _reload(ref)),
     };
 
-(String, String, VoidCallback) _sourceNotice(
+/// Rilegge e aspetta la lettura nuova: il pulsante gira fin lì.
+Future<void> _reload(WidgetRef ref) async {
+  reloadLibrary(ref);
+  await ref.read(libraryCatalogProvider.future).then((_) {}, onError: (Object _) {});
+}
+
+/// Un gesto che non si fa aspettare (apre un foglio, chiede l'accesso).
+NoticeAction _now(void Function() action) => () async => action();
+
+/// «Riprova» di un avviso «nessuna connessione»: una sonda da capo — non
+/// quella eventualmente rimasta appesa — e poi, con la rete, [onOnline];
+/// senza, lo si dice, perché un pulsante che non cambia niente sembra rotto.
+Future<void> retryOffline(BuildContext context, Future<void> Function() onOnline) async {
+  if (await NetworkMonitor.instance.recheck()) return onOnline();
+  if (!context.mounted) return;
+  ScaffoldMessenger.maybeOf(context)
+    ?..hideCurrentSnackBar()
+    ..showSnackBar(SnackBar(content: Text(currentL10n().networkStillOffline)));
+}
+
+(String, String, NoticeAction) _sourceNotice(
   BuildContext context,
   WidgetRef ref,
   String sourceId,
@@ -416,18 +438,21 @@ class LibraryNotices extends ConsumerWidget {
 ) {
   final l10n = currentL10n();
   if (sourceId == unreadableSourcesId) {
-    return (l10n.driveNoticeSourcesUnreadable, l10n.driveRetry, () => ref.invalidate(librarySourcesProvider));
+    return (l10n.driveNoticeSourcesUnreadable, l10n.driveRetry, () async {
+      ref.invalidate(librarySourcesProvider);
+      await ref.read(librarySourcesProvider.future).then((_) {}, onError: (Object _) {});
+    });
   }
   final source = ref.read(librarySourcesProvider).value?.byId(sourceId);
   if (source == null || source.kind != SourceKind.driveShared) {
-    return ('${SourceUnavailable(sourceId, state)}', l10n.driveRetry, () => reloadLibrary(ref));
+    return ('${SourceUnavailable(sourceId, state)}', l10n.driveRetry, () => _reload(ref));
   }
   final name = sharedNameOf(source);
   if (state == SourceState.otherAccount) {
-    return ('$name: ${l10n.sourcesStateOtherAccount}', l10n.driveReceivedManage, () => DriveReceivedSheet.open(context));
+    return ('$name: ${l10n.sourcesStateOtherAccount}', l10n.driveReceivedManage, _now(() => DriveReceivedSheet.open(context)));
   }
   if (state == SourceState.expired) {
-    return (l10n.driveNoticeSharedExpired(name), l10n.driveReceivedManage, () => DriveReceivedSheet.open(context));
+    return (l10n.driveNoticeSharedExpired(name), l10n.driveReceivedManage, _now(() => DriveReceivedSheet.open(context)));
   }
-  return (l10n.driveNoticeSharedUnavailable(name), l10n.driveRetry, () => reloadLibrary(ref));
+  return (l10n.driveNoticeSharedUnavailable(name), l10n.driveRetry, () => _reload(ref));
 }

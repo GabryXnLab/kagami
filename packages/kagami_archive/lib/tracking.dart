@@ -185,9 +185,16 @@ class Tracking {
 
   final File file;
 
-  Future<List<TrackedSeries>> load() async => [
-        for (final row in ((await readJsonFile(file))?['series'] as List? ?? const [])
-            .whereType<Map<String, Object?>>())
+  /// Per leggere: un file illeggibile o corrotto vale «nessuna serie».
+  Future<List<TrackedSeries>> load() async => _parse(await readJsonFile(file));
+
+  /// Per scrivere: il file che non c'è è vuoto, ma uno che c'è e non si legge
+  /// (o non è JSON) lancia, perché riscriverlo da vuoto cancellerebbe le serie
+  /// seguite.
+  Future<List<TrackedSeries>> _loadForWrite() async => _parse(await readJsonFileStrict(file));
+
+  static List<TrackedSeries> _parse(Map<String, Object?>? json) => [
+        for (final row in ((json?['series']) as List? ?? const []).whereType<Map<String, Object?>>())
           if (row['url'] is String && row['provider'] is String && row['target'] is Map)
             TrackedSeries.fromJson(row),
       ];
@@ -198,7 +205,7 @@ class Tracking {
       );
 
   Future<void> forget(String key) async {
-    final entries = await load();
+    final entries = await _loadForWrite();
     await _save([for (final entry in entries) if (entry.key != key) entry]);
   }
 
@@ -214,7 +221,7 @@ class Tracking {
     int? ahead,
     bool card = false,
   }) async {
-    final entries = await load();
+    final entries = await _loadForWrite();
     final previous = entries.where((entry) => entry.key == series.key).firstOrNull;
     // Aggiornare la scheda di una serie che si scarica non la fa tornare
     // scheda, e non dà per scaricati i capitoli usciti nel frattempo.
@@ -252,7 +259,7 @@ class Tracking {
   /// L'app chiede [count] capitoli nuovi per una serie scaricata «man
   /// mano»: il controllo li mette in coda appena il sito li ha.
   Future<void> want(String key, int count) async {
-    final entries = await load();
+    final entries = await _loadForWrite();
     final entry = entries.where((entry) => entry.key == key).firstOrNull;
     if (entry == null || entry.ahead == null || entry.wanted == count) return;
     await _update(entry.copyWith(wanted: count));
@@ -368,7 +375,7 @@ class Tracking {
   /// gli id del sito tradotti da [renamed]: una riparazione riuscita, che
   /// azzera anche il [TrackedSeries.problem]. Non scrive se non cambia niente.
   Future<void> adopt(String from, Series series, Map<String, String> renamed) async {
-    final entries = await load();
+    final entries = await _loadForWrite();
     final matching = [for (final entry in entries) if (entry.key == from || entry.key == series.key) entry];
     if (matching.isEmpty) return;
     final entry = matching.first;
@@ -400,7 +407,7 @@ class Tracking {
   }
 
   Future<void> _update(TrackedSeries updated) async {
-    final entries = await load();
+    final entries = await _loadForWrite();
     await _save([for (final entry in entries) entry.key == updated.key ? updated : entry]);
   }
 }

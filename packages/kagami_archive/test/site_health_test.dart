@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:kagami_archive/catalog.dart';
+import 'package:kagami_archive/declarative.dart';
 import 'package:kagami_archive/http.dart';
 import 'package:kagami_archive/jobs.dart';
 import 'package:kagami_archive/model.dart';
@@ -157,5 +159,63 @@ void main() {
     await ArchiveRunner(files, environment()).run();
     expect(await files.jobs(), isEmpty);
     expect((await files.health.load())['mangak']!.broken, isFalse);
+  });
+
+  group('definizione in uso', () {
+    DeclarativeProvider mangakAt(int version, {CatalogSiteState state = CatalogSiteState.ok}) => DeclarativeProvider.fromJson({
+          'format': 1,
+          'id': 'mangak',
+          'name': 'MangaK',
+          'version': version,
+          'home': 'https://mangak.io',
+          'hosts': ['mangak.io'],
+          'series': {
+            'path': r'^/([a-z0-9-]+)/?$',
+            'title': 'h1',
+            'chapters': {'items': 'li', 'url': {'css': 'a', 'attr': 'href'}, 'title': 'a'},
+          },
+          'chapter': {
+            'path': r'^/([a-z0-9-]+)/chapter-[a-z0-9-]+/?$',
+            'pages': {'items': 'img', 'url': {'attr': 'src'}},
+          },
+        }, catalog: CatalogSite(id: 'mangak', state: state, variants: const []));
+
+    tearDown(() => installCatalogProviders(const []));
+
+    test('un sito rotto con la v4 non lo è più quando si adotta la v5, e torna rotto se la v5 fallisce', () async {
+      installCatalogProviders([mangakAt(4)]);
+      await files.health.markBroken('mangak', 'Tavola fuori dai domini del sito: Chapter 102.');
+      expect((await files.health.load())['mangak']!.broken, isTrue);
+      expect(await files.health.isBroken('mangak'), isTrue);
+
+      installCatalogProviders([mangakAt(5)]);
+      expect((await files.health.load())['mangak']?.broken ?? false, isFalse);
+      expect(await files.health.isBroken('mangak'), isFalse);
+
+      await files.health.markBroken('mangak', 'Ancora rotto.');
+      expect((await files.health.load())['mangak']!.broken, isTrue);
+    });
+
+    test('anche il cambio di stato nell\'indice (status.json) lo fa riverificare', () async {
+      installCatalogProviders([mangakAt(5, state: CatalogSiteState.broken)]);
+      await files.health.markBroken('mangak', 'Rotto.');
+      installCatalogProviders([mangakAt(5)]);
+      expect(await files.health.isBroken('mangak'), isFalse);
+    });
+
+    test('un sito incluso resta rotto finché la definizione non cambia', () async {
+      await files.health.markBroken('mangak', 'Rotto.');
+      expect(await files.health.isBroken('mangak'), isTrue);
+      installCatalogProviders([mangakAt(5)]);
+      expect(await files.health.isBroken('mangak'), isFalse);
+    });
+
+    test('un health.json scritto senza la definizione (versioni di prima) non vale più', () async {
+      await writeAtomically(
+        files.health.file,
+        utf8.encode(jsonEncode({'sites': {'mangak': {'broken': true, 'message': 'vecchio', 'since': '2026-12-01T00:00:00.000', 'checkedAt': '2026-12-01T00:00:00.000'}}})),
+      );
+      expect(await files.health.isBroken('mangak'), isFalse);
+    });
   });
 }

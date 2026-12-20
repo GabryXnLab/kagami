@@ -8,9 +8,13 @@
 //
 // Un frame dura max(build, raster), come in DevTools; `build` è il lavoro del
 // thread UI per quel frame. Con `--cpu` stampa anche le funzioni Dart che
-// hanno occupato di più il thread UI nella finestra (inclusivo, in campioni).
+// hanno occupato di più il thread UI attorno al primo disegno (inclusivo ed
+// esclusivo, in campioni da 1 ms) e, per ogni frame con build oltre 16 ms,
+// quanti campioni gli cadono dentro e quali funzioni dell'app.
 // ignore_for_file: depend_on_referenced_packages, avoid_print
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
 import 'dart:math';
 
 import 'package:vm_service/vm_service.dart';
@@ -29,6 +33,13 @@ Future<void> main(List<String> args) async {
     if (!first.isCompleted) first.complete();
   });
   await service.streamListen(EventStreams.kExtension);
+  // Con start-paused si ferma all'avvio anche ogni isolate nato dopo (compute
+  // compreso): senza riprenderli l'app resta ad aspettarli e si misura una
+  // libreria vuota.
+  service.onDebugEvent.listen((event) {
+    if (event.kind == EventKind.kPauseStart) service.resume(event.isolate!.id!).ignore();
+  });
+  await service.streamListen(EventStreams.kDebug);
   final vm = await service.getVM();
   final isolate = vm.isolates!.first;
   final state = await service.getIsolate(isolate.id!);
@@ -37,6 +48,27 @@ Future<void> main(List<String> args) async {
   }
   await first.future.timeout(const Duration(seconds: 60));
   final startMicros = (await service.getVMTimelineMicros()).timestamp!;
+  // I campioni si chiedono subito, per i 5 s attorno al primo disegno, dove
+  // sta il picco, e in HTTP: la risposta porta la tabella di tutte le funzioni
+  // (~20 MB anche senza campioni) e sul websocket, attraverso il tunnel,
+  // faceva cadere la connessione («Service connection disposed»).
+  CpuSamples? samples;
+  if (cpu) {
+    await Future<void>.delayed(const Duration(seconds: 3));
+    final http = HttpClient();
+    final request = await http.getUrl(Uri.parse(uri).replace(
+        scheme: 'http',
+        path: '/getCpuSamples',
+        queryParameters: {
+          'isolateId': isolate.id!,
+          'timeOriginMicros': '${startMicros - 2000000}',
+          'timeExtentMicros': '5000000',
+        }));
+    final body = await (await request.close()).transform(utf8.decoder).join();
+    http.close();
+    final result = (jsonDecode(body) as Map<String, Object?>)['result'];
+    samples = CpuSamples.parse(result as Map<String, Object?>);
+  }
   await Future<void>.delayed(Duration(seconds: seconds + 2));
 
   final t0 = frames.first['startTime']! as int;
@@ -68,10 +100,7 @@ Future<void> main(List<String> args) async {
         'raster ${(ms(f, 'raster') / 1000).toStringAsFixed(1)}');
   }
 
-  if (cpu) {
-    final end = (await service.getVMTimelineMicros()).timestamp!;
-    final samples = await service.getCpuSamples(
-        isolate.id!, startMicros - 5000000, end - startMicros + 5000000);
+  if (samples != null) {
     final functions = samples.functions!;
     final inclusive = <int, int>{};
     for (final sample in samples.samples!) {
@@ -80,15 +109,57 @@ Future<void> main(List<String> args) async {
       }
     }
     print('campioni CPU del thread UI: ${samples.sampleCount}');
-    final ranked = inclusive.entries.toList()
-      ..sort((a, b) => b.value.compareTo(a.value));
-    for (final e in ranked.take(60)) {
-      final f = functions[e.key].function;
-      final name = f is FuncRef
-          ? '${f.owner is ClassRef ? '${(f.owner as ClassRef).name}.' : ''}${f.name}'
-          : (f as dynamic).name;
-      final url = f is FuncRef ? (f.location?.script?.uri ?? '') : '';
-      print('  ${e.value.toString().padLeft(6)} $name  ${url.split('/').skip(2).join('/')}');
+    String url(int index) {
+      final f = functions[index].function;
+      return f is FuncRef ? (f.location?.script?.uri ?? '') : '';
+    }
+    void show(String title, Map<int, int> counts, bool Function(int) keep, int n) {
+      print(title);
+      final ranked = counts.entries.where((e) => keep(e.key)).toList()
+        ..sort((a, b) => b.value.compareTo(a.value));
+      for (final e in ranked.take(n)) {
+        final f = functions[e.key].function;
+        final name = f is FuncRef
+            ? '${f.owner is ClassRef ? '${(f.owner as ClassRef).name}.' : ''}${f.name}'
+            : (f as dynamic).name;
+        print('  ${e.value.toString().padLeft(6)} $name  ${url(e.key).split('/').skip(1).join('/')}');
+      }
+    }
+    // Esclusivo: dove il thread stava davvero, foglia della pila.
+    final exclusive = <int, int>{};
+    for (final sample in samples.samples!) {
+      if (sample.stack!.isEmpty) continue;
+      exclusive[sample.stack!.first] = (exclusive[sample.stack!.first] ?? 0) + 1;
+    }
+    show('inclusivo, tutto:', inclusive, (_) => true, 25);
+    show('inclusivo, codice dell\'app:', inclusive,
+        (i) => url(i).startsWith('package:kagami'), 40);
+    show('esclusivo:', exclusive, (_) => true, 30);
+    // Per ogni frame con build oltre 16 ms: quanti campioni gli cadono dentro
+    // (uno per ms di thread UI che lavora davvero: pochi campioni in un build
+    // lungo vogliono dire thread fermo o tolto dalla CPU, non lavoro di Dart),
+    // quanti sono di Java (thread UI e piattaforma sono lo stesso) e le
+    // funzioni dell'app sulla pila.
+    for (final slow in window.where((f) => ms(f, 'build') > 16000)) {
+      final from = ms(slow, 'startTime'), to = from + ms(slow, 'build');
+      final inFrame = <int, int>{};
+      var count = 0, java = 0;
+      for (final sample in samples.samples!) {
+        final t = sample.timestamp!;
+        if (t < from || t > to) continue;
+        count++;
+        if (sample.stack!.any((i) => '${functions[i].function}'.contains('libart') ||
+            (functions[i].function is! FuncRef &&
+                '${(functions[i].function as dynamic).name}'.contains('art::')))) {
+          java++;
+        }
+        for (final index in sample.stack!.toSet()) {
+          inFrame[index] = (inFrame[index] ?? 0) + 1;
+        }
+      }
+      show('frame a ${((from - t0) / 1000).toStringAsFixed(0)} ms, build '
+          '${(ms(slow, 'build') / 1000).toStringAsFixed(1)} ms: $count campioni, $java di Java; app:',
+          inFrame, (i) => url(i).startsWith('package:kagami'), 15);
     }
   }
   await service.dispose();

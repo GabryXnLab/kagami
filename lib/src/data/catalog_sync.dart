@@ -11,6 +11,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/widgets.dart' show AppLifecycleListener;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:kagami_archive/catalog.dart';
 import 'package:kagami_archive/providers.dart' show installCatalogProviders;
@@ -79,16 +80,22 @@ class CatalogStatus {
 class CatalogSync {
   CatalogSync({required this.directory, required this.config, CatalogFetch? fetch, DateTime Function()? now})
       : _fetch = fetch ?? fetchCatalogFile,
-        _now = now ?? DateTime.now;
+        now = now ?? DateTime.now;
 
   /// `catalog/` nella cartella di supporto.
   final Directory directory;
   final CatalogConfig config;
   final CatalogFetch _fetch;
-  final DateTime Function() _now;
+  final DateTime Function() now;
 
   /// Spento dall'utente (pagina Siti): nessuna lettura e nessuna richiesta.
   bool enabled = true;
+
+  /// Chi mostra il catalogo, quando [refreshedVariant] ne installa un altro.
+  void Function(CatalogStatus status)? onAdopted;
+
+  /// Il catalogo installato da questo oggetto nel registro del processo.
+  AdoptedCatalog? _installed;
 
   bool get _active => config.isConfigured && enabled;
 
@@ -136,6 +143,7 @@ class CatalogSync {
   void install(AdoptedCatalog catalog) {
     try {
       installCatalogProviders(catalogProviders(catalog));
+      _installed = catalog;
     } on CatalogFormatError {
       // Cache guasta: restano i siti di prima.
     }
@@ -197,7 +205,7 @@ class CatalogSync {
               serial: catalog.serial,
               issuedAt: adoption.index!.issuedAt,
               sites: adoption.sites,
-              lastCheck: _now(),
+              lastCheck: now(),
             );
           case CatalogOutcome.badSignature || CatalogOutcome.invalid || CatalogOutcome.rollback:
             continue;
@@ -211,13 +219,21 @@ class CatalogSync {
 
   /// Ricontrollo dopo un `ProviderChanged` di [siteId]: se il catalogo ha per
   /// quel sito una variante con un'impronta diversa da quella in uso, la
-  /// adotta (`refresh` la installa) e dice `true`.
+  /// adotta (`refresh` la installa) e dice `true`. Il confronto è con ciò che
+  /// è installato, non con la cache: un serial che il giro di sfondo ha già
+  /// scritto (e il cui ETag dà `304`) si installa dalla cache.
   Future<bool> refreshedVariant(String siteId) async {
     if (!_active) return false;
-    final previous = (await loadCache())?.catalog;
-    final status = await refresh(previous: previous);
+    final inUse = _installed?.definitions[siteId]?.sha256;
+    final cached = await loadCache();
+    var status = await refresh(previous: cached?.catalog);
+    if (status == null && cached != null && cached.catalog.serial != _installed?.serial) {
+      install(cached.catalog);
+      status = cached.status;
+    }
+    if (status != null) onAdopted?.call(status);
     final after = status?.sites[siteId]?.definition?.sha256;
-    return after != null && after != previous?.definitions[siteId]?.sha256;
+    return after != null && after != inUse;
   }
 
   Future<Map<String, Object?>> _readState() async {
@@ -230,7 +246,7 @@ class CatalogSync {
 
   Future<void> _touch(Map<String, Object?> state, {String? etag, String? etagUrl}) async {
     if (state.isEmpty) return;
-    final next = {...state, 'lastCheck': _now().toUtc().toIso8601String()};
+    final next = {...state, 'lastCheck': now().toUtc().toIso8601String()};
     if (etagUrl != null) {
       next['etag'] = etag;
       next['etagUrl'] = etagUrl;
@@ -253,7 +269,7 @@ class CatalogSync {
         'serial': catalog.serial,
         'etag': etag,
         'etagUrl': etagUrl,
-        'lastCheck': _now().toUtc().toIso8601String(),
+        'lastCheck': now().toUtc().toIso8601String(),
         'definitions': {
           for (final MapEntry(key: id, value: definition) in catalog.definitions.entries)
             id: {'sha256': definition.sha256, 'version': definition.version},
@@ -277,14 +293,36 @@ class CatalogSync {
 
 const String catalogEnabledKey = 'catalog.enabled';
 
+/// Età dell'ultimo controllo oltre la quale il ritorno in primo piano ne fa un
+/// altro: la copia di `raw.githubusercontent.com` vive comunque 5 minuti.
+const Duration catalogResumeAge = Duration(minutes: 5);
+
 /// Il catalogo di questa installazione. Costruirlo lo avvia: si installa la
-/// cache e si aggiorna in rete, a meno che l'utente l'abbia spento.
+/// cache e si aggiorna in rete, a meno che l'utente l'abbia spento. Il sistema
+/// tiene vivo il processo per ore, quindi si ricontrolla anche a ogni ritorno
+/// in primo piano.
 class CatalogNotifier extends Notifier<CatalogStatus> {
+  DateTime? _checked;
+  Future<void>? _running;
+
   @override
   CatalogStatus build() {
     final sync = ref.watch(catalogSyncProvider);
-    if (sync.config.isConfigured) unawaited(_boot(sync));
+    if (sync.config.isConfigured) {
+      sync.onAdopted = (status) {
+        if (ref.mounted && sync.enabled) state = status;
+      };
+      unawaited(_boot(sync));
+      final lifecycle = AppLifecycleListener(onResume: () => unawaited(_resumed(sync)));
+      ref.onDispose(lifecycle.dispose);
+    }
     return const CatalogStatus();
+  }
+
+  Future<void> _resumed(CatalogSync sync) async {
+    final checked = _checked;
+    if (!sync.enabled || checked == null || sync.now().difference(checked) < catalogResumeAge) return;
+    await _run(sync);
   }
 
   Future<void> _boot(CatalogSync sync) async {
@@ -298,7 +336,13 @@ class CatalogNotifier extends Notifier<CatalogStatus> {
     }
   }
 
-  Future<void> _run(CatalogSync sync) async {
+  /// Una corsa per volta. `start` rilegge la cache dal disco: un serial che il
+  /// giro di sfondo ha adottato nel suo isolate (e il cui ETag dà `304`) si
+  /// installa da lì.
+  Future<void> _run(CatalogSync sync) => _running ??= _check(sync).whenComplete(() => _running = null);
+
+  Future<void> _check(CatalogSync sync) async {
+    _checked = sync.now();
     final fresh = await sync.start(onCached: (status) {
       if (ref.mounted && sync.enabled) state = status;
     });

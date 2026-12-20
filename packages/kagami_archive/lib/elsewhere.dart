@@ -197,8 +197,10 @@ class ElsewhereLog {
 
   final File file;
 
-  Future<Map<String, Elsewhere>> load() async {
-    final series = (await readJsonFile(file))?['series'];
+  Future<Map<String, Elsewhere>> load() async => _parse(await readJsonFile(file));
+
+  static Map<String, Elsewhere> _parse(Map<String, Object?>? json) {
+    final series = json?['series'];
     return {
       if (series is Map)
         for (final MapEntry(:key, :value) in series.entries)
@@ -207,7 +209,8 @@ class ElsewhereLog {
   }
 
   Future<void> put(Elsewhere found) async {
-    final all = await load();
+    // Un file che c'è e non si legge lancia: riscriverlo da vuoto perderebbe le altre serie.
+    final all = _parse(await readJsonFileStrict(file));
     all[found.key] = found;
     await writeAtomically(
       file,

@@ -3696,6 +3696,13 @@ class AppLocalizationsZh extends AppLocalizations {
       '这个系列只是一张卡片，章节在网站上。从上次读到的下一章开始下载，就能在这里阅读。';
 
   @override
+  String get seriesReadFromSite => '从网站阅读';
+
+  @override
+  String get seriesStartReadMessage =>
+      '这个系列只是一张卡片，章节在网站上。可以边加载边从网站阅读，或从上次读到的下一章开始下载到这里。';
+
+  @override
   String get seriesDownloadFromSite => '从网站下载';
 
   @override

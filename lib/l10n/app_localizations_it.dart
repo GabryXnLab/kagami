@@ -3834,6 +3834,13 @@ class AppLocalizationsIt extends AppLocalizations {
       'Questa serie è solo una scheda: i capitoli sono sul sito. Scaricali per leggerli qui, a partire da quello dopo l\'ultimo letto.';
 
   @override
+  String get seriesReadFromSite => 'Leggi dal sito';
+
+  @override
+  String get seriesStartReadMessage =>
+      'Questa serie è solo una scheda: i capitoli sono sul sito. Leggili da lì, mentre le tavole arrivano, o scaricali per averli qui, a partire da quello dopo l\'ultimo letto.';
+
+  @override
   String get seriesDownloadFromSite => 'Scarica dal sito';
 
   @override

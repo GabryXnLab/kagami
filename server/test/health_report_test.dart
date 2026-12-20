@@ -18,7 +18,9 @@ void main() {
   Future<Directory> user(String name, {Map<String, Object?>? check, Map<String, Object?>? audit, Map<String, Object?>? integrity}) async {
     final directory = await Directory(p.join(dir.path, name)).create(recursive: true);
     for (final (file, json) in [(checkFileName, check), (auditFileName, audit), (integrityFileName, integrity)]) {
-      if (json != null) await File(p.join(directory.path, file)).writeAsString(jsonEncode(json));
+      // Dove li scrive il worker: nella cartella `archive` dell'account.
+      final archive = await ArchiveFiles(directory.path).directory.create(recursive: true);
+      if (json != null) await File(p.join(archive.path, file)).writeAsString(jsonEncode(json));
     }
     return directory;
   }

@@ -944,6 +944,8 @@
   "seriesDownloadMore": "Download more chapters",
   "seriesStartDownload": "Start downloading",
   "seriesStartDownloadMessage": "This series is only a card: the chapters are on the site. Download them to read them here, starting from the one after the last you read.",
+  "seriesReadFromSite": "Read from the site",
+  "seriesStartReadMessage": "This series is only a card: the chapters are on the site. Read them from there as the pages arrive, or download them to have them here, starting from the one after the last you read.",
   "seriesDownloadFromSite": "Download from the site",
   "seriesDownloadFromSiteQueued": "Queued from the site",
   "coverCardBadge": "Card",

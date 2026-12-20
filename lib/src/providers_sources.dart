@@ -123,6 +123,10 @@ final librarySourcesProvider =
 /// un tipo senza costruttore non è una sorgente vuota, è un avviso.
 typedef SourceBuilder = StorageSource Function(Ref ref, SourceConfig config);
 
+/// L'ora con cui si decide se una sorgente è scaduta: i test la muovono
+/// senza aspettare il tempo vero.
+final sourcesClockProvider = Provider<DateTime Function()>((ref) => DateTime.now);
+
 final sourceBuildersProvider = Provider<Map<SourceKind, SourceBuilder>>(
   (ref) => const {
     SourceKind.driveShared: buildSharedDrive,
@@ -288,7 +292,8 @@ final storageSourcesProvider = Provider<StorageSources>((ref) {
   ));
   final list = SourceList.decode(encoded);
   final builders = ref.watch(sourceBuildersProvider);
-  final now = DateTime.now();
+  final clock = ref.watch(sourcesClockProvider);
+  final now = clock();
   final account = ref.watch(shareReceiverProvider);
 
   final sources = <StorageSource>[
@@ -380,7 +385,7 @@ final storageSourcesProvider = Provider<StorageSources>((ref) {
   // Il termine lo sa il telefono: la sorgente si spegne, e le copie se ne
   // vanno, quando arriva, anche senza rete e senza che niente la rilegga.
   if (nextExpiry != null) {
-    final timer = Timer(nextExpiry.difference(DateTime.now()), ref.invalidateSelf);
+    final timer = Timer(nextExpiry.difference(now), ref.invalidateSelf);
     ref.onDispose(timer.cancel);
   }
   return StorageSources(sources, notices);

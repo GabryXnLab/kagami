@@ -944,6 +944,8 @@
   "seriesDownloadMore": "下载更多章节",
   "seriesStartDownload": "开始下载",
   "seriesStartDownloadMessage": "这个系列只是一张卡片，章节在网站上。从上次读到的下一章开始下载，就能在这里阅读。",
+  "seriesReadFromSite": "从网站阅读",
+  "seriesStartReadMessage": "这个系列只是一张卡片，章节在网站上。可以边加载边从网站阅读，或从上次读到的下一章开始下载到这里。",
   "seriesDownloadFromSite": "从网站下载",
   "seriesDownloadFromSiteQueued": "已排队（来自网站）",
   "coverCardBadge": "卡片",

@@ -1,9 +1,12 @@
 // Il catalogo sul telefono (`docs/catalogo.md`): configurazione, cache in
 // `catalog/`, ETag, indirizzi in ordine e letture fallite che non svuotano.
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
+import 'package:flutter/widgets.dart' show AppLifecycleState;
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kagami/src/data/catalog_config.dart';
 import 'package:kagami/src/data/catalog_sync.dart';
@@ -16,6 +19,7 @@ import 'package:kagami_archive/model.dart';
 import 'package:kagami_archive/providers.dart' show builtInProviders, installCatalogProviders, providerById;
 import 'package:kagami_archive/signature.dart';
 import 'package:path/path.dart' as p;
+import 'package:shared_preferences/shared_preferences.dart';
 
 // Una chiave da 3072 bit generata con openssl solo per questi test: non firma
 // niente fuori da qui.
@@ -132,6 +136,7 @@ class FakeCatalog {
 
 void main() {
   group('ricontrollo su ProviderChanged', recheckTests);
+  group('ricontrollo al ritorno in primo piano', resumeTests);
   const a = 'https://a.example/cat';
   const b = 'https://b.example/cat';
   late Directory dir;
@@ -350,5 +355,134 @@ void recheckTests() {
     expect(serverCatalogOlder(noServerSites, 0), isTrue);
     expect(serverCatalogOlder((userSites: true, catalogEngine: catalogEngine, catalogSerial: 5), 5), isFalse);
     expect(serverCatalogOlder((userSites: true, catalogEngine: catalogEngine, catalogSerial: 4), 5), isTrue);
+  });
+}
+
+/// Il telefono tiene vivo il processo per ore: senza un controllo al ritorno in
+/// primo piano il catalogo resta quello dell'avvio (S10, `docs/catalogo.md`).
+void resumeTests() {
+  const a = 'https://a.example/cat';
+  final binding = TestWidgetsFlutterBinding.ensureInitialized();
+  late Directory dir;
+  late FakeCatalog net;
+  late _Clock clock;
+  late ProviderContainer container;
+  setUp(() {
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    SharedPreferences.setMockInitialValues({});
+    dir = Directory.systemTemp.createTempSync('kagami-resume');
+    net = FakeCatalog();
+    clock = _Clock();
+  });
+  tearDown(() {
+    container.dispose();
+    installCatalogProviders(const []);
+    dir.deleteSync(recursive: true);
+  });
+
+  CatalogSync sync() => CatalogSync(
+        directory: dir,
+        config: CatalogConfig(urls: [Uri.parse(a)], keys: keys),
+        fetch: net.fetch,
+        now: clock.call,
+      );
+
+  Future<void> adopted(int expected) async {
+    final reached = Completer<void>();
+    final subscription = container.listen(catalogProvider, (_, next) {
+      if (next.serial == expected && !reached.isCompleted) reached.complete();
+    }, fireImmediately: true);
+    try {
+      await reached.future.timeout(const Duration(seconds: 5));
+    } finally {
+      subscription.close();
+    }
+  }
+
+  /// Avvia il catalogo e aspetta il primo serial adottato.
+  Future<void> boot() async {
+    container = ProviderContainer(overrides: [catalogSyncProvider.overrideWithValue(sync())]);
+    await adopted(5);
+  }
+
+  /// In secondo piano e ritorno, per i passi che `AppLifecycleListener` accetta.
+  void resume() {
+    for (final state in [
+      AppLifecycleState.inactive, AppLifecycleState.hidden, AppLifecycleState.paused,
+      AppLifecycleState.hidden, AppLifecycleState.inactive, AppLifecycleState.resumed,
+    ]) {
+      binding.handleAppLifecycleStateChanged(state);
+    }
+  }
+
+  int alphaVersion() => (providerById('alpha')!.unwrapped as DeclarativeProvider).version;
+
+  test('al ritorno dopo più di 5 minuti ricontrolla e adotta il serial nuovo; prima no', () async {
+    net.publish(a, indexJson(5));
+    await boot();
+    expect(alphaVersion(), 2);
+
+    net.publish(a, indexJson(6, sites: {'alpha': 3}), sites: {'alpha': 3});
+    net.requests.clear();
+    clock.now = clock.now.add(const Duration(minutes: 4));
+    resume();
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    expect(net.requests, isEmpty);
+    expect(container.read(catalogProvider).serial, 5);
+
+    clock.now = clock.now.add(const Duration(minutes: 2));
+    resume();
+    await adopted(6);
+    expect(alphaVersion(), 3);
+    expect(net.requests.first, '$a/index.json (If-None-Match)');
+  });
+
+  test('un serial adottato in cache dal giro di sfondo si installa anche se la rete risponde 304', () async {
+    net.publish(a, indexJson(5));
+    await boot();
+    net.publish(a, indexJson(6, sites: {'alpha': 3}), sites: {'alpha': 3});
+    // Il giro ad app chiusa gira in un altro isolate: scrive la cache e l'ETag
+    // del serial 6, ma il registro di questo processo resta al 5.
+    await sync().start();
+    installCatalogProviders(catalogProviders((await sync().loadCache())!.catalog).where((x) => false).toList());
+    expect(providerById('alpha'), isNull);
+
+    clock.now = clock.now.add(const Duration(minutes: 30));
+    resume();
+    await adopted(6);
+    expect(alphaVersion(), 3);
+  });
+
+  test('dopo un ProviderChanged, un serial adottato dal giro di sfondo si installa anche con 304 e si mostra', () async {
+    net.publish(a, indexJson(5));
+    await boot();
+    final five = (await sync().loadCache())!.catalog;
+    net.publish(a, indexJson(6, sites: {'alpha': 3}), sites: {'alpha': 3});
+    await sync().start();
+    installCatalogProviders(catalogProviders(five));
+    expect(alphaVersion(), 2);
+
+    net.requests.clear();
+    expect(await container.read(catalogSyncProvider).refreshedVariant('alpha'), isTrue);
+    expect(net.requests, ['$a/index.json (If-None-Match)']);
+    expect(alphaVersion(), 3);
+    await adopted(6);
+  });
+
+  test('dopo un ProviderChanged, una variante nuova dalla rete aggiorna anche il serial mostrato', () async {
+    net.publish(a, indexJson(5));
+    await boot();
+    net.publish(a, indexJson(6, sites: {'alpha': 3}), sites: {'alpha': 3});
+    expect(await container.read(catalogSyncProvider).refreshedVariant('alpha'), isTrue);
+    expect(alphaVersion(), 3);
+    await adopted(6);
+  });
+
+  test('dopo un ProviderChanged, senza niente di nuovo resta tutto com\'era', () async {
+    net.publish(a, indexJson(5));
+    await boot();
+    expect(await container.read(catalogSyncProvider).refreshedVariant('alpha'), isFalse);
+    expect(alphaVersion(), 2);
+    expect(container.read(catalogProvider).serial, 5);
   });
 }

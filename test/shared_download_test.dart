@@ -186,6 +186,10 @@ void main() {
 
     container.listen(libraryCatalogProvider, (_, _) {});
     container.listen(seriesEntryProvider('mangak:S1'), (_, _) {});
+    // Come la scheda della serie, che lo guarda: un provider che nessuno
+    // ascolta e che il catalogo invalida mentre carica non si ricostruisce, e
+    // il suo `.future` letto e basta non torna più.
+    container.listen(seriesChaptersProvider('mangak:S1'), (_, _) {});
     await container.read(libraryCatalogProvider.future);
     expect((await container.read(seriesChaptersProvider('mangak:S1').future))!.sourceOf('C1'), _id);
     // La cartella scelta è quella che l'interfaccia passa: il permesso la scavalca.
@@ -207,6 +211,10 @@ void main() {
     await _settle();
     client.offline = true;
     container.invalidate(storageSourcesProvider);
+    // Finché il catalogo si rilegge, i capitoli si compongono con le sorgenti
+    // di prima: si guarda la libreria arrivata, come la scheda quando si
+    // ridisegna.
+    await container.read(libraryCatalogProvider.future);
     final chapters = await container.read(seriesChaptersProvider('mangak:S1').future);
     expect(chapters!.originOf('C1')!.isRemote, isFalse);
   });
@@ -224,6 +232,7 @@ void main() {
     container.invalidate(storageSourcesProvider);
     container.listen(libraryCatalogProvider, (_, _) {});
     container.listen(seriesEntryProvider('mangak:S1'), (_, _) {});
+    container.listen(seriesChaptersProvider('mangak:S1'), (_, _) {});
     final catalog = await container.read(libraryCatalogProvider.future);
     expect(catalog.notices.whereType<SourceUnavailable>().map((notice) => notice.sourceId), [_id]);
     expect(catalog.index.series.map((entry) => entry.key), ['mangak:S1']);
@@ -246,10 +255,27 @@ void main() {
 
     test('scadenza ad app aperta: la sorgente si spegne al termine da sola', () async {
       seed();
-      await configure(_config(expiresAt: DateTime.now().toUtc().add(const Duration(milliseconds: 300))));
+      // L'ora è del test: sotto carico `configure` può metterci quanto vuole
+      // senza che la sorgente scada prima del primo controllo.
+      var now = DateTime.now().toUtc();
+      container.dispose();
+      container = ProviderContainer(overrides: [
+        databaseProvider.overrideWithValue(db),
+        appDirectoriesProvider.overrideWithValue(directories),
+        shareDirectoryProvider.overrideWithValue(shares),
+        shareReceiverProvider.overrideWithValue(_me),
+        sourcesClockProvider.overrideWithValue(() => now),
+        sourceBuildersProvider.overrideWithValue({
+          SourceKind.driveShared: (ref, config) => sharedDriveSource(ref, config, client),
+        }),
+      ]);
+      container.read(libraryRootProvider.notifier).select('${temp.path}/manga');
+      await configure(_config(expiresAt: now.add(const Duration(milliseconds: 300))));
       container.listen(storageSourcesProvider, (_, _) {});
       expect(container.read(storageSourcesProvider).sources.any((s) => s.config.id == _id), isTrue);
-      await Future<void>.delayed(const Duration(milliseconds: 500));
+      now = now.add(const Duration(seconds: 1));
+      // Nessuno invalida: è il timer della sorgente a rileggere l'ora.
+      await _until(() => !container.read(storageSourcesProvider).sources.any((s) => s.config.id == _id));
       expect(container.read(storageSourcesProvider).sources.any((s) => s.config.id == _id), isFalse);
       await _until(() => !copiesLeft());
       expect(copiesLeft(), isFalse);

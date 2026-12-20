@@ -56,6 +56,16 @@ Future<Map<String, Object?>?> readJsonFile(File file) async {
   }
 }
 
+/// Come [readJsonFile], ma per chi poi riscrive il file: `null` solo se non
+/// c'è. Una lettura fallita o un JSON corrotto lanciano, invece di sembrare
+/// un file vuoto e farlo sovrascrivere.
+Future<Map<String, Object?>?> readJsonFileStrict(File file) async {
+  if (!await file.exists()) return null;
+  final data = jsonDecode(await file.readAsString());
+  if (data is! Map<String, Object?>) throw FormatException('${file.path}: non è un oggetto JSON');
+  return data;
+}
+
 /// La cartella con il nome che si voleva dare a un'altra c'è già: su Drive
 /// due cartelle con lo stesso nome spezzerebbero la libreria.
 class FolderConflict implements Exception {
@@ -248,7 +258,7 @@ class LocalStore extends ArchiveStore {
 
   @override
   Future<void> writeLibraryRow(Map<String, Object?> row) async {
-    final previous = await readJsonFile(_downloads);
+    final previous = await readJsonFileStrict(_downloads);
     final replaced = replacedKeys(row);
     final rows = [
       for (final entry in (previous?['series'] as List? ?? const []).whereType<Map<String, Object?>>())

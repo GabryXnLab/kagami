@@ -73,7 +73,8 @@ Fatti d'area spostati dal `CLAUDE.md` di root. Codice: `lib/src/ui/reader_screen
 ## Lettura dal sito
 
 - **Come si apre.** Dalla scheda della serie, un capitolo che non è né sul telefono né su Drive
-  ma che il sito offre si tocca e si legge: le tavole arrivano da `SiteChapterStore`
+  ma che il sito offre si tocca e si legge (in una serie solo scheda anche con «Leggi dal sito»
+  nel riquadro in cima, che apre il primo da leggere): le tavole arrivano da `SiteChapterStore`
   (`lib/src/data/site_stream.dart`) mentre si legge, e finiscono in una cache su disco. Il
   lettore (`reader_stream.dart`) si apre subito; la pagina della serie, che serve solo per
   l'indirizzo del capitolo, si aspetta lì.

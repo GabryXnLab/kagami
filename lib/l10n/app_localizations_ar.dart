@@ -3941,6 +3941,13 @@ class AppLocalizationsAr extends AppLocalizations {
       'هذه السلسلة مجرد بطاقة: الفصول على الموقع. نزّلها لتقرأها هنا بدءًا من الفصل التالي لآخر فصل قرأته.';
 
   @override
+  String get seriesReadFromSite => 'اقرأ من الموقع';
+
+  @override
+  String get seriesStartReadMessage =>
+      'هذه السلسلة مجرد بطاقة: الفصول على الموقع. اقرأها من هناك أثناء وصول الصفحات، أو نزّلها لتكون هنا بدءًا من الفصل التالي لآخر فصل قرأته.';
+
+  @override
   String get seriesDownloadFromSite => 'تنزيل من الموقع';
 
   @override

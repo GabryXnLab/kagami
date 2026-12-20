@@ -944,6 +944,8 @@
   "seriesDownloadMore": "और अध्याय डाउनलोड करें",
   "seriesStartDownload": "डाउनलोड शुरू करें",
   "seriesStartDownloadMessage": "यह सीरीज़ सिर्फ़ एक कार्ड है: अध्याय साइट पर हैं। आख़िरी पढ़े अध्याय के बाद वाले से डाउनलोड करें और यहीं पढ़ें।",
+  "seriesReadFromSite": "साइट से पढ़ें",
+  "seriesStartReadMessage": "यह सीरीज़ सिर्फ़ एक कार्ड है: अध्याय साइट पर हैं। पन्ने आते-आते उन्हें वहीं से पढ़ें, या आख़िरी पढ़े अध्याय के बाद वाले से डाउनलोड करके यहाँ रखें।",
   "seriesDownloadFromSite": "साइट से डाउनलोड करें",
   "seriesDownloadFromSiteQueued": "साइट से कतार में",
   "coverCardBadge": "कार्ड",

@@ -58,8 +58,8 @@ Future<bool> bringDataHere(BuildContext context, WidgetRef ref, SeriesEntry targ
   if (source == null || !context.mounted) return false;
 
   final chapters = await (
-    ref.read(seriesChaptersProvider(source.key).future),
-    ref.read(seriesChaptersProvider(target.key).future),
+    settledFuture(ref.listenManual(seriesChaptersProvider(source.key).future, (_, _) {})),
+    settledFuture(ref.listenManual(seriesChaptersProvider(target.key).future, (_, _) {})),
   ).wait;
   if (!context.mounted) return false;
   final (from, to) = chapters;

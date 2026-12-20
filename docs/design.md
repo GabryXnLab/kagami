@@ -239,7 +239,10 @@ rilegge la pagina e mette in coda un lavoro senza capitoli (metadati,
 copertina, elenco), che non tocca stato, voto e nota; «Inizia a scaricare», al
 posto di «Riprendi» quando non c'è niente da leggere, e «Scarica altri
 capitoli», quando ne mancano, aprono la pagina di «Scarica un manga» su «Dal
-capitolo». Il lavoro va dove la serie già sta: sul telefono se è tutta lì;
+capitolo». Se il sito si legge in streaming, accanto a «Inizia a scaricare» c'è
+«Leggi dal sito», che apre il primo capitolo da leggere senza scaricarlo: in una
+scheda l'elenco dei capitoli sta in fondo, dopo i dettagli, e il riquadro in cima
+diceva solo di scaricare. Il lavoro va dove la serie già sta: sul telefono se è tutta lì;
 altrimenti al server, se è lui a scaricare, o su Drive. Una scheda (nessun capitolo) non va
 mai al server, la scrive il telefono.
 

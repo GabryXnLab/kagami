@@ -355,9 +355,18 @@ void main() {
       void nothing() {}
 
       await hold(cache, const BandKey(path: '/a.webp', top: 0, height: 512, width: 1080), nothing);
+      final bands = <PageBand>[];
       for (final top in [512, 1024, 1536]) {
         final key = BandKey(path: '/a.webp', top: top, height: 512, width: 1080);
-        cache.release(cache.acquire(key, nothing), nothing);
+        final band = cache.acquire(key, nothing);
+        bands.add(band);
+        cache.release(band, nothing);
+      }
+      // La decodifica della seconda è vera e async: si aspetta che arrivi
+      // (non un numero di giri della coda), perché solo allora la cache
+      // passa alle ultime due e le trova senza nessuno.
+      while (bands.first.image == null && bands.first.error == null) {
+        await Future<void>.delayed(Duration.zero);
       }
       await pumpEventQueue();
 

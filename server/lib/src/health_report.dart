@@ -27,7 +27,9 @@ Future<Map<String, Object?>> serverHealth(List<Directory> users, {DateTime? now}
   DateTime? sampleAt;
   DateTime? newest(DateTime? a, DateTime? b) => a == null || (b != null && b.isAfter(a)) ? b : a;
   for (final user in users) {
-    final check = await readJsonFile(File(p.join(user.path, checkFileName)));
+    // check.json, audit.json e integrity.json li scrive il worker accanto alla coda.
+    final archive = ArchiveFiles(user.path).directory.path;
+    final check = await readJsonFile(File(p.join(archive, checkFileName)));
     if (check?['enabled'] != false) {
       final checkedAt = DateTime.tryParse('${check?['checkedAt']}');
       if (checkedAt == null) {
@@ -41,12 +43,12 @@ Future<Map<String, Object?>> serverHealth(List<Directory> users, {DateTime? now}
       if (at.difference(outcome.finishedAt) > const Duration(hours: 24)) continue;
       outcome.ok ? ok++ : failed++;
     }
-    final audited = await readJsonFile(File(p.join(user.path, auditFileName)));
+    final audited = await readJsonFile(File(p.join(archive, auditFileName)));
     if (audited?['short'] case final num short) {
       audit = (audit ?? 0) + short.toInt();
       auditAt = newest(auditAt, DateTime.tryParse('${audited!['finishedAt']}'));
     }
-    final last = (await readJsonFile(File(p.join(user.path, integrityFileName))))?['last'];
+    final last = (await readJsonFile(File(p.join(archive, integrityFileName))))?['last'];
     if (last is Map && last['short'] is num) {
       sample = (sample ?? 0) + (last['short'] as num).toInt();
       sampleAt = newest(sampleAt, DateTime.tryParse('${last['at']}'));

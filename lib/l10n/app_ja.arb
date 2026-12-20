@@ -944,6 +944,8 @@
   "seriesDownloadMore": "ほかの章をダウンロード",
   "seriesStartDownload": "ダウンロードを始める",
   "seriesStartDownloadMessage": "このシリーズはカードだけで、章はサイトにあります。最後に読んだ章の次からダウンロードして、ここで読めます。",
+  "seriesReadFromSite": "サイトで読む",
+  "seriesStartReadMessage": "このシリーズはカードだけで、章はサイトにあります。ページが届くそばからサイトで読むか、最後に読んだ章の次からダウンロードしてここに置けます。",
   "seriesDownloadFromSite": "サイトからダウンロード",
   "seriesDownloadFromSiteQueued": "サイトから待機中",
   "coverCardBadge": "カード",

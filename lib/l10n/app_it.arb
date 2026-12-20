@@ -4910,6 +4910,14 @@
   "@seriesStartDownloadMessage": {
     "description": "Testo sopra il pulsante «Inizia a scaricare» nella scheda di una serie senza capitoli scaricati"
   },
+  "seriesReadFromSite": "Leggi dal sito",
+  "@seriesReadFromSite": {
+    "description": "Pulsante nella scheda di una serie che è solo una scheda: apre il primo capitolo da leggere in streaming dal sito, senza scaricarlo"
+  },
+  "seriesStartReadMessage": "Questa serie è solo una scheda: i capitoli sono sul sito. Leggili da lì, mentre le tavole arrivano, o scaricali per averli qui, a partire da quello dopo l'ultimo letto.",
+  "@seriesStartReadMessage": {
+    "description": "Testo sopra i pulsanti «Leggi dal sito» e «Inizia a scaricare» nella scheda di una serie senza capitoli scaricati, quando il sito si legge in streaming"
+  },
   "seriesDownloadFromSite": "Scarica dal sito",
   "@seriesDownloadFromSite": {
     "description": "Etichetta del pulsante accanto a un capitolo non presente sul telefono né su Drive, che lo scarica dal sito della serie"

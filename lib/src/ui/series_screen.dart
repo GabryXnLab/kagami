@@ -291,6 +291,12 @@ class _SeriesScreenState extends ConsumerState<SeriesScreen> {
                         ? _StartDownload(
                             busy: _siteBusy,
                             onStart: () => _startDownload(siteSource, ArchiveMode.ahead),
+                            // I capitoli sono più in basso, dopo i dettagli:
+                            // il primo da leggere si apre da qui, dal sito.
+                            onRead: switch (_firstToRead(chapters, signals.state)) {
+                              final first? when SiteChapterStore.instance != null => () => _open(first.id, siteSource),
+                              _ => null,
+                            },
                           )
                         : _Resume(
                             signals: signals,
@@ -518,9 +524,12 @@ class _SeriesScreenState extends ConsumerState<SeriesScreen> {
 
   /// Da dove si riparte: il capitolo lasciato a metà, altrimenti il primo non
   /// letto, altrimenti niente — la serie è in pari.
-  ChapterEntry? _resumeTarget(List<ChapterEntry> chapters, SeriesState state) {
-    final readable = chapters.where((c) => c.isReadable).toList()
-      ..sort((a, b) => a.order.compareTo(b.order));
+  ChapterEntry? _resumeTarget(List<ChapterEntry> chapters, SeriesState state) =>
+      _firstToRead(chapters.where((c) => c.isReadable), state);
+
+  /// Fra [candidates], quello lasciato a metà, altrimenti il primo non letto.
+  ChapterEntry? _firstToRead(Iterable<ChapterEntry> candidates, SeriesState state) {
+    final readable = candidates.toList()..sort((a, b) => a.order.compareTo(b.order));
     if (readable.isEmpty) return null;
     final progress = state.progress;
     if (progress != null && !state.readChapters.contains(progress.chapterId)) {
@@ -1502,12 +1511,14 @@ class _Resume extends ConsumerWidget {
 }
 
 /// Una serie che è solo una scheda, sul sito e da scaricare: al posto di
-/// «Riprendi», che non ha niente da riprendere, il gesto è scaricare.
+/// «Riprendi», che non ha niente da riprendere, il gesto è scaricare; e, se
+/// il sito si legge in streaming ([onRead]), leggere da lì il primo capitolo.
 class _StartDownload extends StatelessWidget {
-  const _StartDownload({required this.busy, required this.onStart});
+  const _StartDownload({required this.busy, required this.onStart, this.onRead});
 
   final bool busy;
   final VoidCallback onStart;
+  final VoidCallback? onRead;
 
   @override
   Widget build(BuildContext context) => KCard(
@@ -1516,14 +1527,24 @@ class _StartDownload extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Text(
-              context.l10n.seriesStartDownloadMessage,
+              onRead == null ? context.l10n.seriesStartDownloadMessage : context.l10n.seriesStartReadMessage,
               style: KagamiType.body(13.5, height: 1.5, color: context.tokens.muted),
             ),
-            const SizedBox(height: 14),
+            if (onRead != null) ...[
+              const SizedBox(height: 14),
+              KButton(
+                label: context.l10n.seriesReadFromSite,
+                icon: LucideIcons.bookOpen,
+                expand: true,
+                onPressed: onRead,
+              ),
+            ],
+            const SizedBox(height: 10),
             KButton(
               label: context.l10n.seriesStartDownload,
               icon: LucideIcons.download,
               expand: true,
+              tone: onRead == null ? null : context.colors.surfaceContainerHighest,
               onPressed: busy ? null : onStart,
             ),
           ],

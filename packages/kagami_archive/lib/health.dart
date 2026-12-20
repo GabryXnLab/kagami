@@ -10,18 +10,42 @@ library;
 import 'dart:convert';
 import 'dart:io';
 
+import 'catalog.dart' show CatalogSiteState;
+import 'declarative.dart';
 import 'http.dart';
 import 'model.dart';
+import 'providers.dart' show ProviderOrigin, providerById;
 import 'stores.dart';
 
+/// La definizione di [site] in uso in questo processo (e nella zona dei siti
+/// degli utenti): `builtin`, o origine, versione e, dal catalogo, lo stato
+/// dell'indice (`catalog/status.json`). Un sito dichiarato rotto con una
+/// definizione diversa da questa non è stato riverificato con quella di adesso.
+String siteDefinition(String site) => switch (providerById(site)?.unwrapped) {
+      null => '',
+      final DeclarativeProvider provider => [
+          provider.origin.name,
+          provider.version,
+          if (provider.origin == ProviderOrigin.catalog && provider.catalog?.state == CatalogSiteState.broken) 'broken',
+        ].join(':'),
+      _ => 'builtin',
+    };
+
 class SiteHealth {
-  const SiteHealth({required this.broken, required this.message, required this.since, required this.checkedAt});
+  const SiteHealth({
+    required this.broken,
+    required this.message,
+    required this.since,
+    required this.checkedAt,
+    this.definition,
+  });
 
   factory SiteHealth.fromJson(Map<String, Object?> json) => SiteHealth(
         broken: json['broken'] == true,
         message: json['message'] as String? ?? '',
         since: DateTime.tryParse('${json['since']}') ?? DateTime.now(),
         checkedAt: DateTime.tryParse('${json['checkedAt']}') ?? DateTime.now(),
+        definition: json['definition'] as String?,
       );
 
   final bool broken;
@@ -35,11 +59,15 @@ class SiteHealth {
   /// L'ultima volta che l'errore (o il successo) è stato visto.
   final DateTime checkedAt;
 
+  /// La definizione del sito con cui l'errore è stato visto ([siteDefinition]).
+  final String? definition;
+
   Map<String, Object?> toJson() => {
         'broken': broken,
         'message': message,
         'since': since.toIso8601String(),
         'checkedAt': checkedAt.toIso8601String(),
+        if (definition != null) 'definition': definition,
       };
 }
 
@@ -48,13 +76,19 @@ class HealthLog {
 
   final File file;
 
+  /// Un sito rotto con una definizione diversa da quella in uso (una
+  /// variante nuova, un cambio di stato nell'indice, un file scritto prima
+  /// che la definizione si registrasse) non vale più: torna da riverificare,
+  /// e i suoi lavori automatici ripartono.
   Future<Map<String, SiteHealth>> load() async {
     final json = await readJsonFile(file);
     final sites = json?['sites'];
     return {
       if (sites is Map)
         for (final MapEntry(:key, :value) in sites.entries)
-          if (key is String && value is Map<String, Object?>) key: SiteHealth.fromJson(value),
+          if (key is String && value is Map<String, Object?>)
+            if (SiteHealth.fromJson(value) case final health when !health.broken || health.definition == siteDefinition(key))
+              key: health,
     };
   }
 
@@ -74,6 +108,7 @@ class HealthLog {
       message: message,
       since: previous != null && previous.broken ? previous.since : now,
       checkedAt: now,
+      definition: siteDefinition(site),
     );
     await _save(sites);
   }

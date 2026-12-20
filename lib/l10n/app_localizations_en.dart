@@ -3828,6 +3828,13 @@ class AppLocalizationsEn extends AppLocalizations {
       'This series is only a card: the chapters are on the site. Download them to read them here, starting from the one after the last you read.';
 
   @override
+  String get seriesReadFromSite => 'Read from the site';
+
+  @override
+  String get seriesStartReadMessage =>
+      'This series is only a card: the chapters are on the site. Read them from there as the pages arrive, or download them to have them here, starting from the one after the last you read.';
+
+  @override
   String get seriesDownloadFromSite => 'Download from the site';
 
   @override

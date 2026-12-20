@@ -553,7 +553,7 @@ class _SelectionActions extends ConsumerWidget {
     ref.read(selectionProvider.notifier).clear();
     var touched = 0;
     for (final key in keys) {
-      final index = await ref.read(seriesIndexProvider(key).future);
+      final index = await settledFuture(ref.listenManual(seriesIndexProvider(key).future, (_, _) {}));
       if (index == null) continue;
       await reading.setAllRead(
         key,

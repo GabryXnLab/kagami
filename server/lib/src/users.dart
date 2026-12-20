@@ -93,6 +93,18 @@ class Accounts {
     return result;
   }
 
+  /// Per scrivere si rilegge sempre il file, non la memoria (che una lettura
+  /// fallita può aver lasciato vuota): un elenco che c'è e non si
+  /// legge lancia, invece di sembrare «solo il proprietario» e perdere gli
+  /// utenti al salvataggio.
+  Future<List<Member>> _listForWrite() async {
+    _members = [
+      for (final row in ((await readJsonFileStrict(file))?['users'] as List? ?? const []).whereType<Map<String, Object?>>())
+        Member.fromJson(row),
+    ];
+    return list();
+  }
+
   Future<List<Member>> list() async {
     final stored = _members ??= [
       for (final row in ((await readJsonFile(file))?['users'] as List? ?? const []).whereType<Map<String, Object?>>())
@@ -109,10 +121,11 @@ class Accounts {
   Future<Member?> find(String email) async => (await list()).where((member) => member.email == email).firstOrNull;
 
   Future<Member> add(String email, {DateTime? expiresAt}) => _serial(() async {
-        final known = await find(email);
+        final all = await _listForWrite();
+        final known = all.where((member) => member.email == email).firstOrNull;
         if (known != null) return known;
         final member = Member(email: email, addedAt: DateTime.now(), expiresAt: expiresAt);
-        await _save([...await list(), member]);
+        await _save([...all, member]);
         return member;
       });
 
@@ -121,7 +134,7 @@ class Accounts {
   Future<Member?> renew(String email, DateTime? expiresAt) async {
     final member = await _serial(() async {
       if (email == owner) throw ArgumentError('Il proprietario non scade.');
-      final members = await list();
+      final members = await _listForWrite();
       final known = members.where((member) => member.email == email).firstOrNull;
       if (known == null) return null;
       final renewed = known.withExpiry(expiresAt);
@@ -161,7 +174,7 @@ class Accounts {
   /// Toglie l'utente e cancella il suo spazio. Dice se c'era.
   Future<bool> remove(String email) => _serial(() async {
         if (email == owner) throw ArgumentError('Il proprietario non si toglie.');
-        final members = await list();
+        final members = await _listForWrite();
         if (!members.any((member) => member.email == email)) return false;
         await _save([for (final member in members) if (member.email != email) member]);
         await (await (_spaces.remove(email) ?? open(email))).destroy();

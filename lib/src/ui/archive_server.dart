@@ -102,8 +102,13 @@ class ArchiveProgressRow extends StatelessWidget {
 /// stessa serie riempirebbe l'elenco.
 List<({ArchiveOutcome outcome, int runs})> recentOutcomes(List<ArchiveOutcome> history) {
   final recent = <String, ({ArchiveOutcome outcome, int runs})>{};
+  // Un lavoro fallito prima di leggere la serie ha solo il link: va col
+  // successo più nuovo dallo stesso link, che altrimenti lo lascia in vista.
+  final byUrl = <String, String>{};
   for (final outcome in history) {
-    final key = outcome.seriesKey ?? outcome.url ?? outcome.title;
+    final url = outcome.url;
+    final key = outcome.seriesKey ?? byUrl[url] ?? url ?? outcome.title;
+    if (url != null) byUrl.putIfAbsent(url, () => key);
     final seen = recent[key];
     recent[key] = seen == null ? (outcome: outcome, runs: 1) : (outcome: seen.outcome, runs: seen.runs + 1);
   }

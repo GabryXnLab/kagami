@@ -203,7 +203,7 @@ Future<void> repairCommand(ServerPaths paths, ArgResults command, {RepairMode mo
   final (_, members) = await _members(paths);
   final member = members.where((member) => member.email.toLowerCase() == email).firstOrNull;
   if (member == null) fail('$email non è fra gli account del server (kagami-server users).');
-  final userSites = await readSiteIds(paths.user(member.email).path);
+  final userSites = await readSiteIds(ArchiveFiles(paths.user(member.email).path).directory.path);
   final known = {...providers.map((provider) => provider.id), ...?userSites};
   if (site != null && !known.contains(site)) {
     fail('--site è l\'id di uno dei siti: ${known.join(', ')}.'
@@ -223,7 +223,7 @@ Future<void> auditCommand(ServerPaths paths, ArgResults command) async {
   final (_, members) = await _members(paths);
   final member = members.where((member) => member.email.toLowerCase() == email).firstOrNull;
   if (member == null) fail('$email non è fra gli account del server (kagami-server users).');
-  final last = await readJsonFile(File(p.join(paths.user(member.email).path, auditFileName)));
+  final last = await readJsonFile(File(p.join(ArchiveFiles(paths.user(member.email).path).directory.path, auditFileName)));
   if (last == null) fail('Nessun audit ancora finito per ${member.email}.');
   for (final series in (last['series'] as List? ?? const []).whereType<Map>()) {
     final short = (series['short'] as List? ?? const []).whereType<Map>();

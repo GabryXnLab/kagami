@@ -303,10 +303,22 @@ e sporcherebbe la cartella.
 ## Quando si ricontrolla
 
 - all'avvio dell'app e a ogni giro di sfondo del telefono;
+- a ogni ritorno in primo piano, se l'ultimo controllo di questo processo ha
+  più di 5 minuti (`catalogResumeAge`, `lib/src/data/catalog_sync.dart`): il
+  sistema tiene vivo il processo per ore, e senza questo il catalogo restava
+  quello dell'avvio. Il controllo rilegge prima la cache dal disco, così un
+  serial adottato dal giro di sfondo (un altro isolate, che ha già scritto
+  l'ETag nuovo e quindi fa rispondere `304`) si installa anche qui. I 5 minuti
+  sono quelli per cui `raw.githubusercontent.com` serve comunque la sua copia
+  (`cache-control: max-age=300`): una pubblicazione arriva entro ~5 minuti dal
+  ritorno in primo piano;
 - sul server, prima di ogni giro e di ogni controllo;
 - subito quando un'operazione su un sito fallisce con `ProviderChanged`
   (`packages/kagami_archive/lib/model.dart`), al più una volta ogni 10 minuti,
   e se c'è una variante nuova di quel sito l'operazione si ritenta una volta.
+  «Nuova» è rispetto alla variante installata nel processo, non alla cache:
+  un serial che il giro di sfondo ha già scritto (`304` dalla rete) si
+  installa dalla cache, e il serial mostrato si aggiorna.
 
 Con l'ETag un controllo senza novità costa una richiesta e nessun byte di
 corpo. Con un DSN di Sentry configurato, i `ProviderChanged` portano i tag

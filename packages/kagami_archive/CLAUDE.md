@@ -40,3 +40,7 @@ Vincoli del pacchetto Dart puro; il resto del progetto è nel `CLAUDE.md` di roo
   letto per namespace e non per prefisso, che ogni server sceglie a modo suo.
   Nell'app, fuori dal pacchetto, `webview_flutter` fa
   superare all'utente la verifica di Cloudflare.
+
+- **Leggi→riscrivi**: un file JSON che si rilegge per riscriverlo (`ongoing.json`, coda, `downloads.json`,
+  registro «altrove», `users.json` del server) si legge con `readJsonFileStrict`: manca = vuoto, illeggibile
+  o corrotto = eccezione e il file resta com'è. `readJsonFile` (che dà `null` anche su errore) solo per leggere.

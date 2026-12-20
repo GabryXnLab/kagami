@@ -944,6 +944,8 @@
   "seriesDownloadMore": "تنزيل فصول أخرى",
   "seriesStartDownload": "ابدأ التنزيل",
   "seriesStartDownloadMessage": "هذه السلسلة مجرد بطاقة: الفصول على الموقع. نزّلها لتقرأها هنا بدءًا من الفصل التالي لآخر فصل قرأته.",
+  "seriesReadFromSite": "اقرأ من الموقع",
+  "seriesStartReadMessage": "هذه السلسلة مجرد بطاقة: الفصول على الموقع. اقرأها من هناك أثناء وصول الصفحات، أو نزّلها لتكون هنا بدءًا من الفصل التالي لآخر فصل قرأته.",
   "seriesDownloadFromSite": "تنزيل من الموقع",
   "seriesDownloadFromSiteQueued": "في قائمة الانتظار من الموقع",
   "coverCardBadge": "بطاقة",

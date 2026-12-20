@@ -506,9 +506,14 @@ class ArchiveFiles {
     }
   }
 
-  Future<List<ArchiveJob>> jobs() async => [
-        for (final row in ((await readJsonFile(_queue))?['jobs'] as List? ?? const [])
-            .whereType<Map<String, Object?>>())
+  Future<List<ArchiveJob>> jobs() async => _jobsOf(await readJsonFile(_queue));
+
+  /// La coda da riscrivere: una che c'è e non si legge lancia, invece di
+  /// sembrare vuota e perdere i lavori al salvataggio.
+  Future<List<ArchiveJob>> _jobsForWrite() async => _jobsOf(await readJsonFileStrict(_queue));
+
+  static List<ArchiveJob> _jobsOf(Map<String, Object?>? json) => [
+        for (final row in ((json?['jobs']) as List? ?? const []).whereType<Map<String, Object?>>())
           ArchiveJob.fromJson(row),
       ];
 
@@ -518,7 +523,7 @@ class ArchiveFiles {
       );
 
   Future<void> enqueue(ArchiveJob job) => _exclusive(() async {
-        final queue = await jobs();
+        final queue = await _jobsForWrite();
         // Quello che sta girando non si tocca: lo toglie il giro quando
         // finisce, e con lui ciò che gli si fosse aggiunto.
         final current = await status();
@@ -545,7 +550,7 @@ class ArchiveFiles {
   Future<ArchiveJob?> next() async => (await jobs()).firstOrNull;
 
   Future<void> remove(String id) => _exclusive(() async {
-        final queue = await jobs();
+        final queue = await _jobsForWrite();
         final job = queue.where((job) => job.id == id).firstOrNull;
         if (job == null) return;
         await _writeJobs([for (final other in queue) if (other.id != id) other]);

@@ -333,11 +333,14 @@ lo stampa `kagami-server health`, che esce con 1 se `ok` è `false`.
   perché il sito voleva una verifica che nessun browser senza persone
   passa (la casella «Verify you are human»): restano lì finché un
   controllo non le legge. `sites` è la salute dei siti per id del provider
-  (`broken`, `message`, `since`, `checkedAt`): un sito è rotto quando la sua
+  (`broken`, `message`, `since`, `checkedAt` e, facoltativo, `definition`,
+  la definizione del sito con cui è stato visto l'errore): un sito è rotto quando la sua
   pagina non ha più la forma attesa (`ProviderChanged`, in coda, nel
   controllo o nel man mano) o quando nello stesso controllo tutte le sue
   serie (almeno due) falliscono con un errore del sito; torna sano al primo
-  successo. I lavori automatici di un sito rotto restano in coda senza
+  successo, o quando il server adotta un'altra definizione di quel sito
+  (variante o stato del catalogo diversi): da lì è da riverificare e non
+  compare più fra i rotti. I lavori automatici di un sito rotto restano in coda senza
   essere tentati e quelli chiesti a mano partono; il client non rimette in
   coda le serie di un sito rotto. Un provider senza voce è sano.
 

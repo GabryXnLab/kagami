@@ -196,6 +196,11 @@ void main() {
       final pages = await stream.open(_next);
       expect(pages.files, everyElement(startsWith('site:mangak/Z8akwoDd/$_next/')));
       expect(pages.files, hasLength(13));
+      // Aperto, il capitolo mette in coda tutte le tavole: arrivano tutte. Si
+      // aspetta che finiscano, altrimenti la pulizia della cartella del test
+      // corre contro le loro scritture.
+      await store.settled(pages.chapter);
+      expect(store.isCachedOffline('mangak', 'Z8akwoDd', _next), isTrue);
     });
 
     test('il precarico parte solo alla soglia e col capitolo aperto finito', () async {
@@ -219,8 +224,9 @@ void main() {
       await store.settled(pages.chapter);
       await pumpEventQueue();
       expect(stream.ahead, _next);
-      await stream.open(_next);
+      final ahead = await stream.open(_next);
       expect(opened(_next), isTrue);
+      await store.settled(ahead.chapter);
     });
 
     test('niente precarico di uno scaricato, né quando non è permesso', () async {

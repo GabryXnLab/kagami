@@ -3825,6 +3825,13 @@ class AppLocalizationsHi extends AppLocalizations {
       'यह सीरीज़ सिर्फ़ एक कार्ड है: अध्याय साइट पर हैं। आख़िरी पढ़े अध्याय के बाद वाले से डाउनलोड करें और यहीं पढ़ें।';
 
   @override
+  String get seriesReadFromSite => 'साइट से पढ़ें';
+
+  @override
+  String get seriesStartReadMessage =>
+      'यह सीरीज़ सिर्फ़ एक कार्ड है: अध्याय साइट पर हैं। पन्ने आते-आते उन्हें वहीं से पढ़ें, या आख़िरी पढ़े अध्याय के बाद वाले से डाउनलोड करके यहाँ रखें।';
+
+  @override
   String get seriesDownloadFromSite => 'साइट से डाउनलोड करें';
 
   @override

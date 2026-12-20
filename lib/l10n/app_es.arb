@@ -944,6 +944,8 @@
   "seriesDownloadMore": "Descargar más capítulos",
   "seriesStartDownload": "Empezar a descargar",
   "seriesStartDownloadMessage": "Esta serie es solo una ficha: los capítulos están en el sitio. Descárgalos para leerlos aquí, a partir del siguiente al último leído.",
+  "seriesReadFromSite": "Leer desde el sitio",
+  "seriesStartReadMessage": "Esta serie es solo una ficha: los capítulos están en el sitio. Léelos desde allí mientras llegan las páginas, o descárgalos para tenerlos aquí, a partir del siguiente al último leído.",
   "seriesDownloadFromSite": "Descargar del sitio",
   "seriesDownloadFromSiteQueued": "En cola desde el sitio",
   "coverCardBadge": "Ficha",

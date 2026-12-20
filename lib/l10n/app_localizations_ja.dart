@@ -3713,6 +3713,13 @@ class AppLocalizationsJa extends AppLocalizations {
       'このシリーズはカードだけで、章はサイトにあります。最後に読んだ章の次からダウンロードして、ここで読めます。';
 
   @override
+  String get seriesReadFromSite => 'サイトで読む';
+
+  @override
+  String get seriesStartReadMessage =>
+      'このシリーズはカードだけで、章はサイトにあります。ページが届くそばからサイトで読むか、最後に読んだ章の次からダウンロードしてここに置けます。';
+
+  @override
   String get seriesDownloadFromSite => 'サイトからダウンロード';
 
   @override

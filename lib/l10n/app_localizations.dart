@@ -5797,6 +5797,18 @@ abstract class AppLocalizations {
   /// **'Questa serie è solo una scheda: i capitoli sono sul sito. Scaricali per leggerli qui, a partire da quello dopo l\'ultimo letto.'**
   String get seriesStartDownloadMessage;
 
+  /// Pulsante nella scheda di una serie che è solo una scheda: apre il primo capitolo da leggere in streaming dal sito, senza scaricarlo
+  ///
+  /// In it, this message translates to:
+  /// **'Leggi dal sito'**
+  String get seriesReadFromSite;
+
+  /// Testo sopra i pulsanti «Leggi dal sito» e «Inizia a scaricare» nella scheda di una serie senza capitoli scaricati, quando il sito si legge in streaming
+  ///
+  /// In it, this message translates to:
+  /// **'Questa serie è solo una scheda: i capitoli sono sul sito. Leggili da lì, mentre le tavole arrivano, o scaricali per averli qui, a partire da quello dopo l\'ultimo letto.'**
+  String get seriesStartReadMessage;
+
   /// Etichetta del pulsante accanto a un capitolo non presente sul telefono né su Drive, che lo scarica dal sito della serie
   ///
   /// In it, this message translates to:

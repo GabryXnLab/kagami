@@ -289,6 +289,19 @@ void reloadLibrary(WidgetRef ref) {
   ref.invalidate(libraryCatalogProvider);
 }
 
+/// Il valore di un FutureProvider, tenendolo in ascolto finché arriva.
+/// `ref.read(provider.future)` da solo non basta per uno che nessuno guarda:
+/// se una dipendenza lo invalida mentre carica, Riverpod non lo ricostruisce
+/// e il future non torna più. Succede ai capitoli di una serie mentre il
+/// catalogo si rilegge dopo un download, a scheda chiusa.
+Future<T> settledFuture<T>(ProviderSubscription<Future<T>> subscription) async {
+  try {
+    return await subscription.read();
+  } finally {
+    subscription.close();
+  }
+}
+
 /// La chiave di un capitolo nella coda dei download.
 String downloadKey(String seriesKey, String chapterId) => '$seriesKey\u0000$chapterId';
 
@@ -339,6 +352,9 @@ class DownloadsNotifier extends Notifier<Map<String, DownloadProgress>> {
         final key = downloadKey(job.series, job.chapter);
         try {
           final (:source, :destination) = await _download(job.series, job.chapter, job.destination, key);
+          // Un contenitore smaltito (app chiusa, test finito) non ha più
+          // stato da aggiornare: dopo ogni attesa si guarda se c'è ancora.
+          if (!ref.mounted) return;
           state = {...state}..remove(key);
           finished[job.series] =
               (series: job.series, destination: destination, source: source);
@@ -346,12 +362,15 @@ class DownloadsNotifier extends Notifier<Map<String, DownloadProgress>> {
           // se l'app si chiude a metà di «scarica tutti», quello che è sceso
           // si ritrova comunque.
           if (remembered.add(job.series)) await _finishSeries(finished[job.series]!);
+          if (!ref.mounted) return;
           // Il capitolo si legge dal telefono appena è sul telefono, non a
           // fine coda.
           ref.invalidate(seriesChaptersProvider(job.series));
         } on DownloadCancelled {
+          if (!ref.mounted) return;
           state = {...state}..remove(key);
         } on Object catch (error) {
+          if (!ref.mounted) return;
           if (_cancelled.contains(key)) continue;
           if (!isNetworkFailure(error)) {
             state = {
@@ -381,6 +400,7 @@ class DownloadsNotifier extends Notifier<Map<String, DownloadProgress>> {
           await NetworkMonitor.instance.whenOnline();
           // Una rete che torna a scatti non va presa d'assalto al primo segno.
           await Future<void>.delayed(const Duration(seconds: 2));
+          if (!ref.mounted) return;
           continue;
         }
         if (_queue.every((next) => next.series != job.series) &&
@@ -402,7 +422,7 @@ class DownloadsNotifier extends Notifier<Map<String, DownloadProgress>> {
     String key,
   ) async {
     final entry = ref.read(seriesEntryProvider(seriesKey));
-    final chapters = await ref.read(seriesChaptersProvider(seriesKey).future);
+    final chapters = await settledFuture(ref.listen(seriesChaptersProvider(seriesKey).future, (_, _) {}));
     final source = chapters?.sourceOf(chapterId);
     final origin = source == null ? null : ref.read(downloadOriginProvider(source));
     if (entry == null || origin == null) {
@@ -440,7 +460,7 @@ class DownloadsNotifier extends Notifier<Map<String, DownloadProgress>> {
       // I capitoli sono già al loro posto: senza indici accanto si leggono
       // lo stesso finché c'è la sorgente, e il prossimo download li riscrive.
     }
-    ref.invalidate(libraryCatalogProvider);
+    if (ref.mounted) ref.invalidate(libraryCatalogProvider);
   }
 }
 

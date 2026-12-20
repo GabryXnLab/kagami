@@ -69,7 +69,10 @@ jobs:
       flutter_version: '3.47.4'
       platform: android
       build_mode: release
-      target_platform: android-arm,android-arm64,android-x64
+      # TEMPORANEO (risparmio risorse GitHub sul pubblico): su push automatico
+      # compila solo android-arm64 (arm64-v8a). Per ripristinare: rimettere
+      # `android-arm,android-arm64,android-x64` fisso.
+      target_platform: ${{ github.event_name == 'push' && 'android-arm64' || 'android-arm,android-arm64,android-x64' }}
       split_per_abi: true
       run_analyze: false
       run_tests: false
@@ -88,7 +91,8 @@ jobs:
   # due job in parallelo invece di due build una dopo l'altra.
   android-universal:
     name: APK universale
-    if: ${{ !github.event.repository.private || github.event_name == 'workflow_dispatch' }}
+    # TEMPORANEO (risparmio risorse GitHub sul pubblico): saltato su push automatico.
+    if: ${{ github.event_name == 'workflow_call' || github.event_name == 'workflow_dispatch' }}
     uses: GabryXnLab/flutter-ci/.github/workflows/flutter-build.yml@main
     with:
       app_name: Kagami
@@ -115,7 +119,8 @@ jobs:
   # Sideloadly). Su iOS account e Drive restano spenti, quindi niente Firebase.
   ios:
     name: IPA non firmato
-    if: ${{ !github.event.repository.private || github.event_name == 'workflow_dispatch' }}
+    # TEMPORANEO (risparmio risorse GitHub sul pubblico): saltato su push automatico.
+    if: ${{ github.event_name == 'workflow_call' || github.event_name == 'workflow_dispatch' }}
     uses: GabryXnLab/flutter-ci/.github/workflows/flutter-build.yml@main
     with:
       app_name: Kagami

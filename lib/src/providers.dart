@@ -1406,7 +1406,9 @@ class Reading extends AsyncNotifier<ReadingData> {
     current.insert(to.clamp(0, current.length), moved);
     await _replaceCollections([
       for (var position = 0; position < current.length; position++)
-        current[position].copyWith(order: position),
+        // Spostare non ridà una data: la ridarebbe a tutte, e un telefono
+        // rimasto indietro cancellerebbe le modifiche fatte altrove.
+        current[position].copyWith(order: position, updatedAt: current[position].updatedAt),
     ]);
   }
 }

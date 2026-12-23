@@ -238,6 +238,10 @@ class ReaderSettingsRows extends Table {
   /// cui si legge un webtoon senza tenere il dito sullo schermo.
   RealColumn get autoScroll => real().withDefault(const Constant(0))();
 
+  /// Quando la si è scelta: in fusione vince la più recente. Senza data (le
+  /// righe di prima) cede a una datata.
+  DateTimeColumn get updatedAt => dateTime().nullable()();
+
   @override
   Set<Column<Object>> get primaryKey => {profileId, seriesKey};
 }
@@ -291,7 +295,7 @@ class KagamiDatabase extends _$KagamiDatabase {
   KagamiDatabase.forTesting(super.executor);
 
   @override
-  int get schemaVersion => 10;
+  int get schemaVersion => 11;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -348,6 +352,9 @@ class KagamiDatabase extends _$KagamiDatabase {
           }
           if (from < 10) {
             await migrator.addColumn(collectionRows, collectionRows.properties);
+          }
+          if (from < 11) {
+            await migrator.addColumn(readerSettingsRows, readerSettingsRows.updatedAt);
           }
         },
         beforeOpen: (details) async {

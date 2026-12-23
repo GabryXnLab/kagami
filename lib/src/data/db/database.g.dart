@@ -3619,6 +3619,17 @@ class $ReaderSettingsRowsTable extends ReaderSettingsRows
     requiredDuringInsert: false,
     defaultValue: const Constant(0),
   );
+  static const VerificationMeta _updatedAtMeta = const VerificationMeta(
+    'updatedAt',
+  );
+  @override
+  late final GeneratedColumn<DateTime> updatedAt = GeneratedColumn<DateTime>(
+    'updated_at',
+    aliasedName,
+    true,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: false,
+  );
   @override
   List<GeneratedColumn> get $columns => [
     profileId,
@@ -3634,6 +3645,7 @@ class $ReaderSettingsRowsTable extends ReaderSettingsRows
     showProgress,
     showScrollTop,
     autoScroll,
+    updatedAt,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -3746,6 +3758,12 @@ class $ReaderSettingsRowsTable extends ReaderSettingsRows
         autoScroll.isAcceptableOrUnknown(data['auto_scroll']!, _autoScrollMeta),
       );
     }
+    if (data.containsKey('updated_at')) {
+      context.handle(
+        _updatedAtMeta,
+        updatedAt.isAcceptableOrUnknown(data['updated_at']!, _updatedAtMeta),
+      );
+    }
     return context;
   }
 
@@ -3807,6 +3825,10 @@ class $ReaderSettingsRowsTable extends ReaderSettingsRows
         DriftSqlType.double,
         data['${effectivePrefix}auto_scroll'],
       )!,
+      updatedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}updated_at'],
+      ),
     );
   }
 
@@ -3837,6 +3859,10 @@ class ReaderSettingsRow extends DataClass
   /// Tavole al minuto dello scorrimento automatico, 0 se spento: è il modo in
   /// cui si legge un webtoon senza tenere il dito sullo schermo.
   final double autoScroll;
+
+  /// Quando la si è scelta: in fusione vince la più recente. Senza data (le
+  /// righe di prima) cede a una datata.
+  final DateTime? updatedAt;
   const ReaderSettingsRow({
     required this.profileId,
     required this.seriesKey,
@@ -3851,6 +3877,7 @@ class ReaderSettingsRow extends DataClass
     required this.showProgress,
     required this.showScrollTop,
     required this.autoScroll,
+    this.updatedAt,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -3868,6 +3895,9 @@ class ReaderSettingsRow extends DataClass
     map['show_progress'] = Variable<bool>(showProgress);
     map['show_scroll_top'] = Variable<bool>(showScrollTop);
     map['auto_scroll'] = Variable<double>(autoScroll);
+    if (!nullToAbsent || updatedAt != null) {
+      map['updated_at'] = Variable<DateTime>(updatedAt);
+    }
     return map;
   }
 
@@ -3886,6 +3916,9 @@ class ReaderSettingsRow extends DataClass
       showProgress: Value(showProgress),
       showScrollTop: Value(showScrollTop),
       autoScroll: Value(autoScroll),
+      updatedAt: updatedAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(updatedAt),
     );
   }
 
@@ -3908,6 +3941,7 @@ class ReaderSettingsRow extends DataClass
       showProgress: serializer.fromJson<bool>(json['showProgress']),
       showScrollTop: serializer.fromJson<bool>(json['showScrollTop']),
       autoScroll: serializer.fromJson<double>(json['autoScroll']),
+      updatedAt: serializer.fromJson<DateTime?>(json['updatedAt']),
     );
   }
   @override
@@ -3927,6 +3961,7 @@ class ReaderSettingsRow extends DataClass
       'showProgress': serializer.toJson<bool>(showProgress),
       'showScrollTop': serializer.toJson<bool>(showScrollTop),
       'autoScroll': serializer.toJson<double>(autoScroll),
+      'updatedAt': serializer.toJson<DateTime?>(updatedAt),
     };
   }
 
@@ -3944,6 +3979,7 @@ class ReaderSettingsRow extends DataClass
     bool? showProgress,
     bool? showScrollTop,
     double? autoScroll,
+    Value<DateTime?> updatedAt = const Value.absent(),
   }) => ReaderSettingsRow(
     profileId: profileId ?? this.profileId,
     seriesKey: seriesKey ?? this.seriesKey,
@@ -3958,6 +3994,7 @@ class ReaderSettingsRow extends DataClass
     showProgress: showProgress ?? this.showProgress,
     showScrollTop: showScrollTop ?? this.showScrollTop,
     autoScroll: autoScroll ?? this.autoScroll,
+    updatedAt: updatedAt.present ? updatedAt.value : this.updatedAt,
   );
   ReaderSettingsRow copyWithCompanion(ReaderSettingsRowsCompanion data) {
     return ReaderSettingsRow(
@@ -3988,6 +4025,7 @@ class ReaderSettingsRow extends DataClass
       autoScroll: data.autoScroll.present
           ? data.autoScroll.value
           : this.autoScroll,
+      updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
     );
   }
 
@@ -4006,7 +4044,8 @@ class ReaderSettingsRow extends DataClass
           ..write('showPageNumber: $showPageNumber, ')
           ..write('showProgress: $showProgress, ')
           ..write('showScrollTop: $showScrollTop, ')
-          ..write('autoScroll: $autoScroll')
+          ..write('autoScroll: $autoScroll, ')
+          ..write('updatedAt: $updatedAt')
           ..write(')'))
         .toString();
   }
@@ -4026,6 +4065,7 @@ class ReaderSettingsRow extends DataClass
     showProgress,
     showScrollTop,
     autoScroll,
+    updatedAt,
   );
   @override
   bool operator ==(Object other) =>
@@ -4043,7 +4083,8 @@ class ReaderSettingsRow extends DataClass
           other.showPageNumber == this.showPageNumber &&
           other.showProgress == this.showProgress &&
           other.showScrollTop == this.showScrollTop &&
-          other.autoScroll == this.autoScroll);
+          other.autoScroll == this.autoScroll &&
+          other.updatedAt == this.updatedAt);
 }
 
 class ReaderSettingsRowsCompanion extends UpdateCompanion<ReaderSettingsRow> {
@@ -4060,6 +4101,7 @@ class ReaderSettingsRowsCompanion extends UpdateCompanion<ReaderSettingsRow> {
   final Value<bool> showProgress;
   final Value<bool> showScrollTop;
   final Value<double> autoScroll;
+  final Value<DateTime?> updatedAt;
   final Value<int> rowid;
   const ReaderSettingsRowsCompanion({
     this.profileId = const Value.absent(),
@@ -4075,6 +4117,7 @@ class ReaderSettingsRowsCompanion extends UpdateCompanion<ReaderSettingsRow> {
     this.showProgress = const Value.absent(),
     this.showScrollTop = const Value.absent(),
     this.autoScroll = const Value.absent(),
+    this.updatedAt = const Value.absent(),
     this.rowid = const Value.absent(),
   });
   ReaderSettingsRowsCompanion.insert({
@@ -4091,6 +4134,7 @@ class ReaderSettingsRowsCompanion extends UpdateCompanion<ReaderSettingsRow> {
     this.showProgress = const Value.absent(),
     this.showScrollTop = const Value.absent(),
     this.autoScroll = const Value.absent(),
+    this.updatedAt = const Value.absent(),
     this.rowid = const Value.absent(),
   }) : profileId = Value(profileId),
        seriesKey = Value(seriesKey),
@@ -4112,6 +4156,7 @@ class ReaderSettingsRowsCompanion extends UpdateCompanion<ReaderSettingsRow> {
     Expression<bool>? showProgress,
     Expression<bool>? showScrollTop,
     Expression<double>? autoScroll,
+    Expression<DateTime>? updatedAt,
     Expression<int>? rowid,
   }) {
     return RawValuesInsertable({
@@ -4128,6 +4173,7 @@ class ReaderSettingsRowsCompanion extends UpdateCompanion<ReaderSettingsRow> {
       if (showProgress != null) 'show_progress': showProgress,
       if (showScrollTop != null) 'show_scroll_top': showScrollTop,
       if (autoScroll != null) 'auto_scroll': autoScroll,
+      if (updatedAt != null) 'updated_at': updatedAt,
       if (rowid != null) 'rowid': rowid,
     });
   }
@@ -4146,6 +4192,7 @@ class ReaderSettingsRowsCompanion extends UpdateCompanion<ReaderSettingsRow> {
     Value<bool>? showProgress,
     Value<bool>? showScrollTop,
     Value<double>? autoScroll,
+    Value<DateTime?>? updatedAt,
     Value<int>? rowid,
   }) {
     return ReaderSettingsRowsCompanion(
@@ -4162,6 +4209,7 @@ class ReaderSettingsRowsCompanion extends UpdateCompanion<ReaderSettingsRow> {
       showProgress: showProgress ?? this.showProgress,
       showScrollTop: showScrollTop ?? this.showScrollTop,
       autoScroll: autoScroll ?? this.autoScroll,
+      updatedAt: updatedAt ?? this.updatedAt,
       rowid: rowid ?? this.rowid,
     );
   }
@@ -4208,6 +4256,9 @@ class ReaderSettingsRowsCompanion extends UpdateCompanion<ReaderSettingsRow> {
     if (autoScroll.present) {
       map['auto_scroll'] = Variable<double>(autoScroll.value);
     }
+    if (updatedAt.present) {
+      map['updated_at'] = Variable<DateTime>(updatedAt.value);
+    }
     if (rowid.present) {
       map['rowid'] = Variable<int>(rowid.value);
     }
@@ -4230,6 +4281,7 @@ class ReaderSettingsRowsCompanion extends UpdateCompanion<ReaderSettingsRow> {
           ..write('showProgress: $showProgress, ')
           ..write('showScrollTop: $showScrollTop, ')
           ..write('autoScroll: $autoScroll, ')
+          ..write('updatedAt: $updatedAt, ')
           ..write('rowid: $rowid')
           ..write(')'))
         .toString();
@@ -7094,6 +7146,7 @@ typedef $$ReaderSettingsRowsTableCreateCompanionBuilder =
       Value<bool> showProgress,
       Value<bool> showScrollTop,
       Value<double> autoScroll,
+      Value<DateTime?> updatedAt,
       Value<int> rowid,
     });
 typedef $$ReaderSettingsRowsTableUpdateCompanionBuilder =
@@ -7111,6 +7164,7 @@ typedef $$ReaderSettingsRowsTableUpdateCompanionBuilder =
       Value<bool> showProgress,
       Value<bool> showScrollTop,
       Value<double> autoScroll,
+      Value<DateTime?> updatedAt,
       Value<int> rowid,
     });
 
@@ -7185,6 +7239,11 @@ class $$ReaderSettingsRowsTableFilterComposer
 
   ColumnFilters<double> get autoScroll => $composableBuilder(
     column: $table.autoScroll,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
     builder: (column) => ColumnFilters(column),
   );
 }
@@ -7262,6 +7321,11 @@ class $$ReaderSettingsRowsTableOrderingComposer
     column: $table.autoScroll,
     builder: (column) => ColumnOrderings(column),
   );
+
+  ColumnOrderings<DateTime> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
 class $$ReaderSettingsRowsTableAnnotationComposer
@@ -7325,6 +7389,9 @@ class $$ReaderSettingsRowsTableAnnotationComposer
     column: $table.autoScroll,
     builder: (column) => column,
   );
+
+  GeneratedColumn<DateTime> get updatedAt =>
+      $composableBuilder(column: $table.updatedAt, builder: (column) => column);
 }
 
 class $$ReaderSettingsRowsTableTableManager
@@ -7380,6 +7447,7 @@ class $$ReaderSettingsRowsTableTableManager
                 Value<bool> showProgress = const Value.absent(),
                 Value<bool> showScrollTop = const Value.absent(),
                 Value<double> autoScroll = const Value.absent(),
+                Value<DateTime?> updatedAt = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => ReaderSettingsRowsCompanion(
                 profileId: profileId,
@@ -7395,6 +7463,7 @@ class $$ReaderSettingsRowsTableTableManager
                 showProgress: showProgress,
                 showScrollTop: showScrollTop,
                 autoScroll: autoScroll,
+                updatedAt: updatedAt,
                 rowid: rowid,
               ),
           createCompanionCallback:
@@ -7412,6 +7481,7 @@ class $$ReaderSettingsRowsTableTableManager
                 Value<bool> showProgress = const Value.absent(),
                 Value<bool> showScrollTop = const Value.absent(),
                 Value<double> autoScroll = const Value.absent(),
+                Value<DateTime?> updatedAt = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => ReaderSettingsRowsCompanion.insert(
                 profileId: profileId,
@@ -7427,6 +7497,7 @@ class $$ReaderSettingsRowsTableTableManager
                 showProgress: showProgress,
                 showScrollTop: showScrollTop,
                 autoScroll: autoScroll,
+                updatedAt: updatedAt,
                 rowid: rowid,
               ),
           withReferenceMapper: (p0) => p0

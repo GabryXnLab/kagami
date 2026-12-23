@@ -178,6 +178,7 @@ class BackupService {
             'showProgress': row.showProgress,
             'showScrollTop': row.showScrollTop,
             'autoScroll': row.autoScroll,
+            if (row.updatedAt case final at?) 'updatedAt': at.toUtc().toIso8601String(),
           },
       ],
       'settings': {
@@ -223,6 +224,16 @@ class BackupService {
         await (db.delete(db.collectionRows)..where(_is)).go();
       }
 
+      // Lette una volta sola: rileggerle a ogni serie voleva dire rileggere
+      // tutta la cronologia tante volte quante sono le serie.
+      final states = mode == ImportMode.merge
+          ? await repository.loadStates()
+          : <String, SeriesState>{};
+      final dates = {
+        for (final row in await (db.select(db.seriesStates)..where(_is)).get())
+          row.seriesKey: (started: row.startedAt, finished: row.finishedAt),
+      };
+
       for (final row in _rows(data['series'])) {
         final key = row['key'];
         if (key is! String) continue;
@@ -239,26 +250,49 @@ class BackupService {
         // In fusione vince il record più recente, campo per campo: è la stessa
         // regola con cui si fondevano due dispositivi che scrivevano in
         // `reading/`, e per lo stesso motivo.
-        final existing = mode == ImportMode.merge
-            ? (await repository.loadStates())[key]
+        final existing = states[key];
+        final merged = existing == null ? incoming : existing.mergeWith(incoming);
+        states[key] = merged;
+        await repository.saveSeriesState(key, merged);
+        // Inizio e fine non passano da [SeriesState]: senza questo un telefono
+        // nuovo li perdeva, e la fine diventava l'ora dell'importazione.
+        final started = _earliest(dates[key]?.started, _time(row['startedAt']));
+        final finished = merged.status == ShelfStatus.completed
+            ? _earliest(dates[key]?.finished, _time(row['finishedAt']))
             : null;
-        await repository.saveSeriesState(
-          key,
-          existing == null ? incoming : existing.mergeWith(incoming),
-        );
+        if (started != null || finished != null) {
+          await (db.update(db.seriesStates)
+                ..where((t) => _is(t) & t.seriesKey.equals(key)))
+              .write(SeriesStatesCompanion(
+            startedAt: Value.absentIfNull(started),
+            finishedAt: Value.absentIfNull(finished),
+          ));
+          dates[key] = (started: started, finished: finished);
+        }
       }
 
       for (final row in _rows(data['chapterReads'])) {
         final key = row['key'];
         final chapterId = row['chapterId'];
         if (key is! String || chapterId is! String) continue;
-        await db.into(db.chapterReads).insertOnConflictUpdate(
-              ChapterReadsCompanion.insert(
-                profileId: profileId,
-                seriesKey: key,
-                chapterId: chapterId,
-                readAt: _time(row['readAt']) ?? DateTime.now().toUtc(),
-                estimated: Value(row['estimated'] == true),
+        final at = _time(row['readAt']) ?? DateTime.now().toUtc();
+        final estimated = row['estimated'] == true;
+        final read = ChapterReadsCompanion.insert(
+          profileId: profileId,
+          seriesKey: key,
+          chapterId: chapterId,
+          readAt: at,
+          estimated: Value(estimated),
+        );
+        // Una lettura vera vince su una dedotta; fra due dello stesso genere,
+        // la più recente.
+        await db.into(db.chapterReads).insert(
+              read,
+              onConflict: DoUpdate(
+                (_) => read,
+                where: (old) => estimated
+                    ? old.estimated.equals(true) & old.readAt.isSmallerThanValue(at)
+                    : old.estimated.equals(true) | old.readAt.isSmallerThanValue(at),
               ),
             );
       }
@@ -279,9 +313,10 @@ class BackupService {
         );
       }
 
-      // Sessioni e segnalibri non hanno un «più recente»: o ci sono già o
-      // no. L'indice unico scarta quelli già presenti, anche i doppioni che
-      // un backup di prima si porta dentro.
+      // L'indice unico tiene una volta sola sessioni e segnalibri già
+      // presenti, anche i doppioni che un backup di prima si porta dentro. Di
+      // una sessione resta la versione che finisce più tardi: mentre si legge
+      // si allunga, e l'altro dispositivo può averne una copia vecchia.
       final sessions = [
         for (final row in _rows(data['sessions']))
           if ((
@@ -319,15 +354,41 @@ class BackupService {
             ),
       ];
       await db.batch((batch) {
-        batch.insertAll(db.readingSessions, sessions,
-            mode: InsertMode.insertOrIgnore);
+        for (final session in sessions) {
+          batch.insert(
+            db.readingSessions,
+            session,
+            onConflict: DoUpdate(
+              (_) => ReadingSessionsCompanion(
+                chapterId: session.chapterId,
+                endedAt: session.endedAt,
+                pagesRead: session.pagesRead,
+              ),
+              target: [
+                db.readingSessions.profileId,
+                db.readingSessions.seriesKey,
+                db.readingSessions.startedAt,
+              ],
+              where: ($ReadingSessionsTable old) =>
+                  old.endedAt.isSmallerThanValue(session.endedAt.value),
+            ),
+          );
+        }
         batch.insertAll(db.bookmarks, bookmarks,
             mode: InsertMode.insertOrIgnore);
       });
 
+      final chosen = {
+        for (final row in await (db.select(db.readerSettingsRows)..where(_is)).get())
+          row.seriesKey: row.updatedAt,
+      };
       for (final row in _rows(data['readerSettings'])) {
         final key = row['key'];
         if (key is! String) continue;
+        // La stessa regola delle impostazioni dell'app, più sotto.
+        final at = _time(row['updatedAt']);
+        final mine = chosen[key];
+        if (mine != null && (at == null || !at.isAfter(mine))) continue;
         await db.into(db.readerSettingsRows).insertOnConflictUpdate(
               ReaderSettingsRowsCompanion.insert(
                 profileId: profileId,
@@ -343,6 +404,7 @@ class BackupService {
                 showProgress: Value(row['showProgress'] != false),
                 showScrollTop: Value(row['showScrollTop'] != false),
                 autoScroll: Value((row['autoScroll'] as num?)?.toDouble() ?? 0),
+                updatedAt: Value(at),
               ),
             );
       }
@@ -357,8 +419,15 @@ class BackupService {
             : const <Collection>[];
         final byId = {
           for (final collection in existing) collection.id: collection,
-          for (final collection in collections) collection.id: collection,
         };
+        // Come per il resto, vince la modifica più recente; a pari data il
+        // file, e una raccolta senza data cede a una datata.
+        for (final collection in collections) {
+          final mine = byId[collection.id]?.updatedAt;
+          final theirs = collection.updatedAt;
+          if (mine != null && (theirs == null || theirs.isBefore(mine))) continue;
+          byId[collection.id] = collection;
+        }
         await repository.replaceCollections(byId.values.toList());
       }
 
@@ -494,6 +563,9 @@ class BackupService {
 
   static List<Map<String, Object?>> _rows(Object? value) =>
       value is List ? value.whereType<Map<String, Object?>>().toList() : const [];
+
+  static DateTime? _earliest(DateTime? a, DateTime? b) =>
+      a == null || b == null ? a ?? b : (a.isBefore(b) ? a : b);
 
   static DateTime? _time(Object? value) =>
       value is String ? DateTime.tryParse(value)?.toUtc() : null;

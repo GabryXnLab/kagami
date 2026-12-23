@@ -135,6 +135,26 @@ class OversizedFile implements Exception {
   String toString() => 'File di $bytes byte, oltre il tetto di $limit';
 }
 
+/// Scarica in [partial] la versione [version] di un file.
+///
+/// Il client di Drive riprende da ciò che il pezzo ha già: lo si tiene solo se
+/// è della stessa versione, altrimenti si cucirebbe l'inizio di un file con la
+/// fine di un altro. La versione del pezzo sta accanto, finché non è intero.
+Future<void> downloadSameVersion(
+  File partial,
+  String version,
+  Future<void> Function() download,
+) async {
+  final mark = File('${partial.path}.version.tmp');
+  if (await partial.exists() &&
+      (!await mark.exists() || await mark.readAsString() != version)) {
+    await partial.delete();
+  }
+  await mark.writeAsString(version, flush: true);
+  await download();
+  await mark.delete();
+}
+
 /// Le tavole e le copertine scaricate, con un tetto di spazio.
 ///
 /// Quando lo spazio finisce esce prima chi vale meno — [rank], che sa cosa

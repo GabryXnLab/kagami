@@ -22,6 +22,9 @@ class FakeClient extends DriveClient {
   final List<String> calls = [];
   bool offline = false;
 
+  /// Il prossimo download si interrompe dopo questi caratteri.
+  int? cutAfter;
+
   void add(String id, String name, String parent, {String? content}) {
     items[id] = (
       DriveItem(
@@ -67,7 +70,17 @@ class FakeClient extends DriveClient {
   @override
   Future<void> download(String id, File target) async {
     _call('download:$id');
-    await target.writeAsString(items[id]!.$2!);
+    // Come il client vero, riprende da ciò che [target] ha già.
+    final have = await target.exists() ? await target.readAsString() : '';
+    final content = items[id]!.$2!;
+    final rest = content.substring(have.length.clamp(0, content.length));
+    final cut = cutAfter;
+    if (cut != null) {
+      cutAfter = null;
+      await target.writeAsString(have + rest.substring(0, cut));
+      throw const DriveOffline();
+    }
+    await target.writeAsString(have + rest);
   }
 
   @override
@@ -262,6 +275,27 @@ void main() {
       File(p.join(destination, entry.path, 'cover.thumb.webp')).existsSync(),
       isTrue,
     );
+  });
+
+  test('una tavola rifatta su Drive non si cuce col pezzo di quella di prima', () async {
+    final first = repository();
+    final entry = (await first.loadLibrary()).series.single;
+    const page = 'chapters/0001 - Primo [C1]/0001.webp';
+    final temporary = File(p.join(temp.path, '0001.webp.tmp'));
+    client.cutAfter = 3;
+    await expectLater(
+      DriveOrigin(first, DriveFiles(first)).fetch(entry, page, temporary),
+      throwsA(isA<DriveOffline>()),
+    );
+
+    client.add('P1', '0001.webp', 'C1', content: 'RIFATTA');
+    // L'elenco delle cartelle salvato va riletto, altrimenti non si sa che è cambiata.
+    await Directory(p.join(temp.path, 'state')).delete(recursive: true);
+    final second = repository();
+    await second.loadLibrary();
+    await DriveOrigin(second, DriveFiles(second)).fetch(entry, page, temporary);
+
+    expect(await temporary.readAsString(), 'RIFATTA');
   });
 
   test('un download annullato non lascia niente', () async {

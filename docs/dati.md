@@ -21,11 +21,16 @@ Fatti d'area spostati dal `CLAUDE.md` di root. Codice: `lib/src/data/db/database
   per cartella (`reading_migration.dart`, segno `moved.reading:<radice>`).
   Ripristinando si sceglie se fondere o sostituire; fondendo, i capitoli letti
   si uniscono — un capitolo letto non torna mai da leggere — e sul resto vince
-  il record con `updatedAt` più recente, impostazioni comprese: la
+  il record con `updatedAt` più recente, raccolte, impostazioni e impostazioni
+  di lettura per serie (schema 11) comprese (il
+  riempimento automatico di una raccolta non ne tocca la data). Di inizio e
+  fine di una serie resta la data più vecchia; una lettura vera vince su una
+  dedotta; la
   sincronizzazione d'avvio altrimenti rimetteva il valore vecchio in rete
-  sopra una cartella di Drive appena scelta. Sessioni e segnalibri non hanno
-  un «più recente»: un indice unico li tiene una volta sola, perché la
-  sincronizzazione è una fusione e un doppione rifuso a ogni giro raddoppia.
+  sopra una cartella di Drive appena scelta. Sessioni e segnalibri stanno una
+  volta sola (indice unico), perché la sincronizzazione è una fusione e un
+  doppione rifuso a ogni giro raddoppia; di una sessione resta la versione che
+  finisce più tardi.
 - **Ogni tabella ha `profileId`.** Oggi il profilo è uno solo, ma la libreria è
   condivisa: è il gancio previsto per più lettori sullo stesso archivio.
 - **Nel database non entra la libreria.** Gli indici MALF sono già la forma

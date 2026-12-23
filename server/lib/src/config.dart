@@ -189,12 +189,16 @@ String? environment(Map<String, String> env, String name) {
   return value == null || value.isEmpty ? null : value;
 }
 
+int _secrets = 0;
+
 /// Scrive un file che solo l'utente del server può leggere: permessi di
 /// Drive, client OAuth. Il permesso si dà prima di rinominarlo, così il file
 /// non esiste mai leggibile da altri nemmeno per un istante.
 Future<void> writeSecret(File file, String contents) async {
   await file.parent.create(recursive: true);
-  final temp = File('${file.path}.tmp');
+  // Un nome per scrittura: con uno solo, due insieme (due permessi di Drive che
+  // arrivano) si svuotavano o rinominavano il temporaneo a vicenda.
+  final temp = File('${file.path}.${_secrets++}.tmp');
   await temp.writeAsString('', flush: true);
   if (!Platform.isWindows) await Process.run('chmod', ['600', temp.path]);
   await temp.writeAsString(contents, flush: true);

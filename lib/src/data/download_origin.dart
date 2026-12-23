@@ -65,7 +65,11 @@ class DriveOrigin implements DownloadOrigin {
     }
     final item = await drive.resolve('${entry.path}/$relative');
     if (item == null) throw DriveException(currentL10n().dataPageNotOnDrive);
-    await drive.client.download(item.id, temporary);
+    await downloadSameVersion(
+      temporary,
+      item.contentKey,
+      () => drive.client.download(item.id, temporary),
+    );
   }
 
   @override

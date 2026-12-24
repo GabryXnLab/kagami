@@ -24,10 +24,16 @@ class ServerPaths {
   ServerPaths(this.root);
 
   /// `--data`, poi `KAGAMI_DATA`, poi la cartella dei dati dell'utente.
-  factory ServerPaths.resolve(String? data) {
-    final env = Platform.environment;
+  /// Su Windows non c'è `HOME`, e senza il profilo i dati finirebbero nella
+  /// cartella da cui si avvia il server.
+  factory ServerPaths.resolve(String? data, {Map<String, String>? environment, bool? windows}) {
+    final env = environment ?? Platform.environment;
     final chosen = data ?? env['KAGAMI_DATA'];
     if (chosen != null && chosen.isNotEmpty) return ServerPaths(Directory(chosen));
+    if (windows ?? Platform.isWindows) {
+      final local = env['LOCALAPPDATA'] ?? p.join(env['USERPROFILE'] ?? '.', 'AppData', 'Local');
+      return ServerPaths(Directory(p.join(local, 'kagami-server')));
+    }
     final base = env['XDG_DATA_HOME'] ?? p.join(env['HOME'] ?? '.', '.local', 'share');
     return ServerPaths(Directory(p.join(base, 'kagami-server')));
   }
@@ -89,8 +95,10 @@ class ServerConfig {
         checkMinutes: checkMinutes,
       );
 
+  /// Un file che c'è e non si legge ferma l'avvio: ignorarlo rimetterebbe
+  /// `host` a tutte le interfacce senza dirlo.
   static Future<ServerConfig> load(ServerPaths paths) async =>
-      ServerConfig.fromJson(await readJsonFile(paths.config) ?? const {});
+      ServerConfig.fromJson(await _readOwn(paths.config) ?? const {});
 }
 
 /// La configurazione applicata di `KAGAMI_SETUP`: di chi accettare i token e
@@ -140,8 +148,11 @@ class AppliedSetup {
         'hash': ?hash,
       };
 
+  /// `null` solo se non c'è: una configurazione illeggibile presa per
+  /// assente farebbe riapplicare `KAGAMI_SETUP`, cioè rimettere un permesso
+  /// di Drive vecchio sopra quello rinnovato.
   static Future<AppliedSetup?> load(ServerPaths paths) async {
-    final json = await readJsonFile(paths.setup);
+    final json = await _readOwn(paths.setup);
     return json == null ? null : AppliedSetup.fromJson(json);
   }
 
@@ -158,7 +169,7 @@ class SetupBackend {
   static SetupBackend? fromJson(Object? json) {
     if (json is! Map || json['url'] is! String || json['anonKey'] is! String) return null;
     final url = Uri.tryParse((json['url'] as String).trim());
-    if (url == null || !url.hasScheme || url.host.isEmpty) return null;
+    if (url == null || !(url.isScheme('https') || url.isScheme('http')) || url.host.isEmpty) return null;
     return SetupBackend(url, json['anonKey'] as String);
   }
 
@@ -179,6 +190,15 @@ class SetupBackend {
   Map<String, Object?> toJson() => {'url': '$url', 'anonKey': anonKey};
 }
 
+/// [readJsonFileStrict], con il nome del file nell'errore.
+Future<Map<String, Object?>?> _readOwn(File file) async {
+  try {
+    return await readJsonFileStrict(file);
+  } on FormatException catch (error) {
+    throw FormatException('${file.path} è rovinato: ${error.message}');
+  }
+}
+
 /// L'impronta di un blob di configurazione.
 String setupHash(String blob) => sha256.convert(utf8.encode(blob.trim())).toString();
 
@@ -189,12 +209,16 @@ String? environment(Map<String, String> env, String name) {
   return value == null || value.isEmpty ? null : value;
 }
 
+int _secrets = 0;
+
 /// Scrive un file che solo l'utente del server può leggere: permessi di
 /// Drive, client OAuth. Il permesso si dà prima di rinominarlo, così il file
 /// non esiste mai leggibile da altri nemmeno per un istante.
 Future<void> writeSecret(File file, String contents) async {
   await file.parent.create(recursive: true);
-  final temp = File('${file.path}.tmp');
+  // Un nome per scrittura: con uno solo, due insieme (due permessi di Drive che
+  // arrivano) si svuotavano o rinominavano il temporaneo a vicenda.
+  final temp = File('${file.path}.${_secrets++}.tmp');
   await temp.writeAsString('', flush: true);
   if (!Platform.isWindows) await Process.run('chmod', ['600', temp.path]);
   await temp.writeAsString(contents, flush: true);

@@ -63,21 +63,36 @@ class SupabaseReaderStore implements ReaderStore {
   }
 
   @override
-  Future<void> write(ReaderRow row) async {
+  Future<bool> write(ReaderRow row, {String? expected}) async {
     final (client, owner) = _session();
     final known = _row;
-    final id = known != null && known.owner == owner ? known.id : owner;
+    final id = known != null && known.owner == owner ? known.id : null;
     // `owner` e `updated_at` li mette il backend: il primo dalla sessione, il
     // secondo dal suo orologio, che non è quello sbagliato di un telefono.
-    await client.from(table).upsert({
-      'id': id,
-      'data': {
-        'payload': base64Encode(row.payload),
-        'revision': row.revision,
-        'device': ?row.device,
-      },
-    });
-    _row = (owner: owner, id: id);
+    final data = {
+      'payload': base64Encode(row.payload),
+      'revision': row.revision,
+      'device': ?row.device,
+    };
+    if (id == null) {
+      // Nessuna riga: si crea e basta. Se un altro telefono l'ha appena
+      // fatto, la chiave è già presa.
+      try {
+        await client.from(table).insert({'id': owner, 'data': data});
+      } on PostgrestException catch (error) {
+        if (error.code == '23505') return false;
+        rethrow;
+      }
+      _row = (owner: owner, id: owner);
+      return true;
+    }
+    // Il confronto lo fa il database, nella stessa istruzione che scrive.
+    final update = client.from(table).update({'data': data}).eq('id', id).eq('owner', owner);
+    final written = await (expected == null || expected.isEmpty
+            ? update.isFilter('data->>revision', null)
+            : update.eq('data->>revision', expected))
+        .select('id');
+    return written.isNotEmpty;
   }
 
   @override

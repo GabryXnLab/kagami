@@ -3619,6 +3619,17 @@ class $ReaderSettingsRowsTable extends ReaderSettingsRows
     requiredDuringInsert: false,
     defaultValue: const Constant(0),
   );
+  static const VerificationMeta _updatedAtMeta = const VerificationMeta(
+    'updatedAt',
+  );
+  @override
+  late final GeneratedColumn<DateTime> updatedAt = GeneratedColumn<DateTime>(
+    'updated_at',
+    aliasedName,
+    true,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: false,
+  );
   @override
   List<GeneratedColumn> get $columns => [
     profileId,
@@ -3634,6 +3645,7 @@ class $ReaderSettingsRowsTable extends ReaderSettingsRows
     showProgress,
     showScrollTop,
     autoScroll,
+    updatedAt,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -3746,6 +3758,12 @@ class $ReaderSettingsRowsTable extends ReaderSettingsRows
         autoScroll.isAcceptableOrUnknown(data['auto_scroll']!, _autoScrollMeta),
       );
     }
+    if (data.containsKey('updated_at')) {
+      context.handle(
+        _updatedAtMeta,
+        updatedAt.isAcceptableOrUnknown(data['updated_at']!, _updatedAtMeta),
+      );
+    }
     return context;
   }
 
@@ -3807,6 +3825,10 @@ class $ReaderSettingsRowsTable extends ReaderSettingsRows
         DriftSqlType.double,
         data['${effectivePrefix}auto_scroll'],
       )!,
+      updatedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}updated_at'],
+      ),
     );
   }
 
@@ -3837,6 +3859,10 @@ class ReaderSettingsRow extends DataClass
   /// Tavole al minuto dello scorrimento automatico, 0 se spento: è il modo in
   /// cui si legge un webtoon senza tenere il dito sullo schermo.
   final double autoScroll;
+
+  /// Quando la si è scelta: in fusione vince la più recente. Senza data (le
+  /// righe di prima) cede a una datata.
+  final DateTime? updatedAt;
   const ReaderSettingsRow({
     required this.profileId,
     required this.seriesKey,
@@ -3851,6 +3877,7 @@ class ReaderSettingsRow extends DataClass
     required this.showProgress,
     required this.showScrollTop,
     required this.autoScroll,
+    this.updatedAt,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -3868,6 +3895,9 @@ class ReaderSettingsRow extends DataClass
     map['show_progress'] = Variable<bool>(showProgress);
     map['show_scroll_top'] = Variable<bool>(showScrollTop);
     map['auto_scroll'] = Variable<double>(autoScroll);
+    if (!nullToAbsent || updatedAt != null) {
+      map['updated_at'] = Variable<DateTime>(updatedAt);
+    }
     return map;
   }
 
@@ -3886,6 +3916,9 @@ class ReaderSettingsRow extends DataClass
       showProgress: Value(showProgress),
       showScrollTop: Value(showScrollTop),
       autoScroll: Value(autoScroll),
+      updatedAt: updatedAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(updatedAt),
     );
   }
 
@@ -3908,6 +3941,7 @@ class ReaderSettingsRow extends DataClass
       showProgress: serializer.fromJson<bool>(json['showProgress']),
       showScrollTop: serializer.fromJson<bool>(json['showScrollTop']),
       autoScroll: serializer.fromJson<double>(json['autoScroll']),
+      updatedAt: serializer.fromJson<DateTime?>(json['updatedAt']),
     );
   }
   @override
@@ -3927,6 +3961,7 @@ class ReaderSettingsRow extends DataClass
       'showProgress': serializer.toJson<bool>(showProgress),
       'showScrollTop': serializer.toJson<bool>(showScrollTop),
       'autoScroll': serializer.toJson<double>(autoScroll),
+      'updatedAt': serializer.toJson<DateTime?>(updatedAt),
     };
   }
 
@@ -3944,6 +3979,7 @@ class ReaderSettingsRow extends DataClass
     bool? showProgress,
     bool? showScrollTop,
     double? autoScroll,
+    Value<DateTime?> updatedAt = const Value.absent(),
   }) => ReaderSettingsRow(
     profileId: profileId ?? this.profileId,
     seriesKey: seriesKey ?? this.seriesKey,
@@ -3958,6 +3994,7 @@ class ReaderSettingsRow extends DataClass
     showProgress: showProgress ?? this.showProgress,
     showScrollTop: showScrollTop ?? this.showScrollTop,
     autoScroll: autoScroll ?? this.autoScroll,
+    updatedAt: updatedAt.present ? updatedAt.value : this.updatedAt,
   );
   ReaderSettingsRow copyWithCompanion(ReaderSettingsRowsCompanion data) {
     return ReaderSettingsRow(
@@ -3988,6 +4025,7 @@ class ReaderSettingsRow extends DataClass
       autoScroll: data.autoScroll.present
           ? data.autoScroll.value
           : this.autoScroll,
+      updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
     );
   }
 
@@ -4006,7 +4044,8 @@ class ReaderSettingsRow extends DataClass
           ..write('showPageNumber: $showPageNumber, ')
           ..write('showProgress: $showProgress, ')
           ..write('showScrollTop: $showScrollTop, ')
-          ..write('autoScroll: $autoScroll')
+          ..write('autoScroll: $autoScroll, ')
+          ..write('updatedAt: $updatedAt')
           ..write(')'))
         .toString();
   }
@@ -4026,6 +4065,7 @@ class ReaderSettingsRow extends DataClass
     showProgress,
     showScrollTop,
     autoScroll,
+    updatedAt,
   );
   @override
   bool operator ==(Object other) =>
@@ -4043,7 +4083,8 @@ class ReaderSettingsRow extends DataClass
           other.showPageNumber == this.showPageNumber &&
           other.showProgress == this.showProgress &&
           other.showScrollTop == this.showScrollTop &&
-          other.autoScroll == this.autoScroll);
+          other.autoScroll == this.autoScroll &&
+          other.updatedAt == this.updatedAt);
 }
 
 class ReaderSettingsRowsCompanion extends UpdateCompanion<ReaderSettingsRow> {
@@ -4060,6 +4101,7 @@ class ReaderSettingsRowsCompanion extends UpdateCompanion<ReaderSettingsRow> {
   final Value<bool> showProgress;
   final Value<bool> showScrollTop;
   final Value<double> autoScroll;
+  final Value<DateTime?> updatedAt;
   final Value<int> rowid;
   const ReaderSettingsRowsCompanion({
     this.profileId = const Value.absent(),
@@ -4075,6 +4117,7 @@ class ReaderSettingsRowsCompanion extends UpdateCompanion<ReaderSettingsRow> {
     this.showProgress = const Value.absent(),
     this.showScrollTop = const Value.absent(),
     this.autoScroll = const Value.absent(),
+    this.updatedAt = const Value.absent(),
     this.rowid = const Value.absent(),
   });
   ReaderSettingsRowsCompanion.insert({
@@ -4091,6 +4134,7 @@ class ReaderSettingsRowsCompanion extends UpdateCompanion<ReaderSettingsRow> {
     this.showProgress = const Value.absent(),
     this.showScrollTop = const Value.absent(),
     this.autoScroll = const Value.absent(),
+    this.updatedAt = const Value.absent(),
     this.rowid = const Value.absent(),
   }) : profileId = Value(profileId),
        seriesKey = Value(seriesKey),
@@ -4112,6 +4156,7 @@ class ReaderSettingsRowsCompanion extends UpdateCompanion<ReaderSettingsRow> {
     Expression<bool>? showProgress,
     Expression<bool>? showScrollTop,
     Expression<double>? autoScroll,
+    Expression<DateTime>? updatedAt,
     Expression<int>? rowid,
   }) {
     return RawValuesInsertable({
@@ -4128,6 +4173,7 @@ class ReaderSettingsRowsCompanion extends UpdateCompanion<ReaderSettingsRow> {
       if (showProgress != null) 'show_progress': showProgress,
       if (showScrollTop != null) 'show_scroll_top': showScrollTop,
       if (autoScroll != null) 'auto_scroll': autoScroll,
+      if (updatedAt != null) 'updated_at': updatedAt,
       if (rowid != null) 'rowid': rowid,
     });
   }
@@ -4146,6 +4192,7 @@ class ReaderSettingsRowsCompanion extends UpdateCompanion<ReaderSettingsRow> {
     Value<bool>? showProgress,
     Value<bool>? showScrollTop,
     Value<double>? autoScroll,
+    Value<DateTime?>? updatedAt,
     Value<int>? rowid,
   }) {
     return ReaderSettingsRowsCompanion(
@@ -4162,6 +4209,7 @@ class ReaderSettingsRowsCompanion extends UpdateCompanion<ReaderSettingsRow> {
       showProgress: showProgress ?? this.showProgress,
       showScrollTop: showScrollTop ?? this.showScrollTop,
       autoScroll: autoScroll ?? this.autoScroll,
+      updatedAt: updatedAt ?? this.updatedAt,
       rowid: rowid ?? this.rowid,
     );
   }
@@ -4208,6 +4256,9 @@ class ReaderSettingsRowsCompanion extends UpdateCompanion<ReaderSettingsRow> {
     if (autoScroll.present) {
       map['auto_scroll'] = Variable<double>(autoScroll.value);
     }
+    if (updatedAt.present) {
+      map['updated_at'] = Variable<DateTime>(updatedAt.value);
+    }
     if (rowid.present) {
       map['rowid'] = Variable<int>(rowid.value);
     }
@@ -4230,6 +4281,7 @@ class ReaderSettingsRowsCompanion extends UpdateCompanion<ReaderSettingsRow> {
           ..write('showProgress: $showProgress, ')
           ..write('showScrollTop: $showScrollTop, ')
           ..write('autoScroll: $autoScroll, ')
+          ..write('updatedAt: $updatedAt, ')
           ..write('rowid: $rowid')
           ..write(')'))
         .toString();
@@ -4890,6 +4942,361 @@ class SeriesArrivalsCompanion extends UpdateCompanion<SeriesArrivalRow> {
   }
 }
 
+class $DeletionsTable extends Deletions
+    with TableInfo<$DeletionsTable, DeletionRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $DeletionsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _profileIdMeta = const VerificationMeta(
+    'profileId',
+  );
+  @override
+  late final GeneratedColumn<String> profileId = GeneratedColumn<String>(
+    'profile_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _kindMeta = const VerificationMeta('kind');
+  @override
+  late final GeneratedColumn<String> kind = GeneratedColumn<String>(
+    'kind',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _targetMeta = const VerificationMeta('target');
+  @override
+  late final GeneratedColumn<String> target = GeneratedColumn<String>(
+    'target',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _atMeta = const VerificationMeta('at');
+  @override
+  late final GeneratedColumn<DateTime> at = GeneratedColumn<DateTime>(
+    'at',
+    aliasedName,
+    false,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _deletedMeta = const VerificationMeta(
+    'deleted',
+  );
+  @override
+  late final GeneratedColumn<bool> deleted = GeneratedColumn<bool>(
+    'deleted',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("deleted" IN (0, 1))',
+    ),
+    defaultValue: const Constant(true),
+  );
+  @override
+  List<GeneratedColumn> get $columns => [profileId, kind, target, at, deleted];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'deletions';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<DeletionRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('profile_id')) {
+      context.handle(
+        _profileIdMeta,
+        profileId.isAcceptableOrUnknown(data['profile_id']!, _profileIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_profileIdMeta);
+    }
+    if (data.containsKey('kind')) {
+      context.handle(
+        _kindMeta,
+        kind.isAcceptableOrUnknown(data['kind']!, _kindMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_kindMeta);
+    }
+    if (data.containsKey('target')) {
+      context.handle(
+        _targetMeta,
+        target.isAcceptableOrUnknown(data['target']!, _targetMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_targetMeta);
+    }
+    if (data.containsKey('at')) {
+      context.handle(_atMeta, at.isAcceptableOrUnknown(data['at']!, _atMeta));
+    } else if (isInserting) {
+      context.missing(_atMeta);
+    }
+    if (data.containsKey('deleted')) {
+      context.handle(
+        _deletedMeta,
+        deleted.isAcceptableOrUnknown(data['deleted']!, _deletedMeta),
+      );
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {profileId, kind, target};
+  @override
+  DeletionRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return DeletionRow(
+      profileId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}profile_id'],
+      )!,
+      kind: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}kind'],
+      )!,
+      target: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}target'],
+      )!,
+      at: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}at'],
+      )!,
+      deleted: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}deleted'],
+      )!,
+    );
+  }
+
+  @override
+  $DeletionsTable createAlias(String alias) {
+    return $DeletionsTable(attachedDatabase, alias);
+  }
+}
+
+class DeletionRow extends DataClass implements Insertable<DeletionRow> {
+  final String profileId;
+
+  /// `collection` o `bookmark` (`DeletionKind`).
+  final String kind;
+  final String target;
+  final DateTime at;
+  final bool deleted;
+  const DeletionRow({
+    required this.profileId,
+    required this.kind,
+    required this.target,
+    required this.at,
+    required this.deleted,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['profile_id'] = Variable<String>(profileId);
+    map['kind'] = Variable<String>(kind);
+    map['target'] = Variable<String>(target);
+    map['at'] = Variable<DateTime>(at);
+    map['deleted'] = Variable<bool>(deleted);
+    return map;
+  }
+
+  DeletionsCompanion toCompanion(bool nullToAbsent) {
+    return DeletionsCompanion(
+      profileId: Value(profileId),
+      kind: Value(kind),
+      target: Value(target),
+      at: Value(at),
+      deleted: Value(deleted),
+    );
+  }
+
+  factory DeletionRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return DeletionRow(
+      profileId: serializer.fromJson<String>(json['profileId']),
+      kind: serializer.fromJson<String>(json['kind']),
+      target: serializer.fromJson<String>(json['target']),
+      at: serializer.fromJson<DateTime>(json['at']),
+      deleted: serializer.fromJson<bool>(json['deleted']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'profileId': serializer.toJson<String>(profileId),
+      'kind': serializer.toJson<String>(kind),
+      'target': serializer.toJson<String>(target),
+      'at': serializer.toJson<DateTime>(at),
+      'deleted': serializer.toJson<bool>(deleted),
+    };
+  }
+
+  DeletionRow copyWith({
+    String? profileId,
+    String? kind,
+    String? target,
+    DateTime? at,
+    bool? deleted,
+  }) => DeletionRow(
+    profileId: profileId ?? this.profileId,
+    kind: kind ?? this.kind,
+    target: target ?? this.target,
+    at: at ?? this.at,
+    deleted: deleted ?? this.deleted,
+  );
+  DeletionRow copyWithCompanion(DeletionsCompanion data) {
+    return DeletionRow(
+      profileId: data.profileId.present ? data.profileId.value : this.profileId,
+      kind: data.kind.present ? data.kind.value : this.kind,
+      target: data.target.present ? data.target.value : this.target,
+      at: data.at.present ? data.at.value : this.at,
+      deleted: data.deleted.present ? data.deleted.value : this.deleted,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('DeletionRow(')
+          ..write('profileId: $profileId, ')
+          ..write('kind: $kind, ')
+          ..write('target: $target, ')
+          ..write('at: $at, ')
+          ..write('deleted: $deleted')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(profileId, kind, target, at, deleted);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is DeletionRow &&
+          other.profileId == this.profileId &&
+          other.kind == this.kind &&
+          other.target == this.target &&
+          other.at == this.at &&
+          other.deleted == this.deleted);
+}
+
+class DeletionsCompanion extends UpdateCompanion<DeletionRow> {
+  final Value<String> profileId;
+  final Value<String> kind;
+  final Value<String> target;
+  final Value<DateTime> at;
+  final Value<bool> deleted;
+  final Value<int> rowid;
+  const DeletionsCompanion({
+    this.profileId = const Value.absent(),
+    this.kind = const Value.absent(),
+    this.target = const Value.absent(),
+    this.at = const Value.absent(),
+    this.deleted = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  DeletionsCompanion.insert({
+    required String profileId,
+    required String kind,
+    required String target,
+    required DateTime at,
+    this.deleted = const Value.absent(),
+    this.rowid = const Value.absent(),
+  }) : profileId = Value(profileId),
+       kind = Value(kind),
+       target = Value(target),
+       at = Value(at);
+  static Insertable<DeletionRow> custom({
+    Expression<String>? profileId,
+    Expression<String>? kind,
+    Expression<String>? target,
+    Expression<DateTime>? at,
+    Expression<bool>? deleted,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (profileId != null) 'profile_id': profileId,
+      if (kind != null) 'kind': kind,
+      if (target != null) 'target': target,
+      if (at != null) 'at': at,
+      if (deleted != null) 'deleted': deleted,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  DeletionsCompanion copyWith({
+    Value<String>? profileId,
+    Value<String>? kind,
+    Value<String>? target,
+    Value<DateTime>? at,
+    Value<bool>? deleted,
+    Value<int>? rowid,
+  }) {
+    return DeletionsCompanion(
+      profileId: profileId ?? this.profileId,
+      kind: kind ?? this.kind,
+      target: target ?? this.target,
+      at: at ?? this.at,
+      deleted: deleted ?? this.deleted,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (profileId.present) {
+      map['profile_id'] = Variable<String>(profileId.value);
+    }
+    if (kind.present) {
+      map['kind'] = Variable<String>(kind.value);
+    }
+    if (target.present) {
+      map['target'] = Variable<String>(target.value);
+    }
+    if (at.present) {
+      map['at'] = Variable<DateTime>(at.value);
+    }
+    if (deleted.present) {
+      map['deleted'] = Variable<bool>(deleted.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('DeletionsCompanion(')
+          ..write('profileId: $profileId, ')
+          ..write('kind: $kind, ')
+          ..write('target: $target, ')
+          ..write('at: $at, ')
+          ..write('deleted: $deleted, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$KagamiDatabase extends GeneratedDatabase {
   _$KagamiDatabase(QueryExecutor e) : super(e);
   $KagamiDatabaseManager get managers => $KagamiDatabaseManager(this);
@@ -4909,6 +5316,7 @@ abstract class _$KagamiDatabase extends GeneratedDatabase {
       $ReaderSettingsRowsTable(this);
   late final $AppSettingsTable appSettings = $AppSettingsTable(this);
   late final $SeriesArrivalsTable seriesArrivals = $SeriesArrivalsTable(this);
+  late final $DeletionsTable deletions = $DeletionsTable(this);
   late final Index chapterReadsReadAt = Index(
     'chapter_reads_read_at',
     'CREATE INDEX chapter_reads_read_at ON chapter_reads (read_at)',
@@ -4945,6 +5353,7 @@ abstract class _$KagamiDatabase extends GeneratedDatabase {
     readerSettingsRows,
     appSettings,
     seriesArrivals,
+    deletions,
     chapterReadsReadAt,
     chapterReadsSeries,
     readingSessionsStarted,
@@ -7094,6 +7503,7 @@ typedef $$ReaderSettingsRowsTableCreateCompanionBuilder =
       Value<bool> showProgress,
       Value<bool> showScrollTop,
       Value<double> autoScroll,
+      Value<DateTime?> updatedAt,
       Value<int> rowid,
     });
 typedef $$ReaderSettingsRowsTableUpdateCompanionBuilder =
@@ -7111,6 +7521,7 @@ typedef $$ReaderSettingsRowsTableUpdateCompanionBuilder =
       Value<bool> showProgress,
       Value<bool> showScrollTop,
       Value<double> autoScroll,
+      Value<DateTime?> updatedAt,
       Value<int> rowid,
     });
 
@@ -7185,6 +7596,11 @@ class $$ReaderSettingsRowsTableFilterComposer
 
   ColumnFilters<double> get autoScroll => $composableBuilder(
     column: $table.autoScroll,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
     builder: (column) => ColumnFilters(column),
   );
 }
@@ -7262,6 +7678,11 @@ class $$ReaderSettingsRowsTableOrderingComposer
     column: $table.autoScroll,
     builder: (column) => ColumnOrderings(column),
   );
+
+  ColumnOrderings<DateTime> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
 class $$ReaderSettingsRowsTableAnnotationComposer
@@ -7325,6 +7746,9 @@ class $$ReaderSettingsRowsTableAnnotationComposer
     column: $table.autoScroll,
     builder: (column) => column,
   );
+
+  GeneratedColumn<DateTime> get updatedAt =>
+      $composableBuilder(column: $table.updatedAt, builder: (column) => column);
 }
 
 class $$ReaderSettingsRowsTableTableManager
@@ -7380,6 +7804,7 @@ class $$ReaderSettingsRowsTableTableManager
                 Value<bool> showProgress = const Value.absent(),
                 Value<bool> showScrollTop = const Value.absent(),
                 Value<double> autoScroll = const Value.absent(),
+                Value<DateTime?> updatedAt = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => ReaderSettingsRowsCompanion(
                 profileId: profileId,
@@ -7395,6 +7820,7 @@ class $$ReaderSettingsRowsTableTableManager
                 showProgress: showProgress,
                 showScrollTop: showScrollTop,
                 autoScroll: autoScroll,
+                updatedAt: updatedAt,
                 rowid: rowid,
               ),
           createCompanionCallback:
@@ -7412,6 +7838,7 @@ class $$ReaderSettingsRowsTableTableManager
                 Value<bool> showProgress = const Value.absent(),
                 Value<bool> showScrollTop = const Value.absent(),
                 Value<double> autoScroll = const Value.absent(),
+                Value<DateTime?> updatedAt = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => ReaderSettingsRowsCompanion.insert(
                 profileId: profileId,
@@ -7427,6 +7854,7 @@ class $$ReaderSettingsRowsTableTableManager
                 showProgress: showProgress,
                 showScrollTop: showScrollTop,
                 autoScroll: autoScroll,
+                updatedAt: updatedAt,
                 rowid: rowid,
               ),
           withReferenceMapper: (p0) => p0
@@ -7863,6 +8291,213 @@ typedef $$SeriesArrivalsTableProcessedTableManager =
       SeriesArrivalRow,
       PrefetchHooks Function()
     >;
+typedef $$DeletionsTableCreateCompanionBuilder = DeletionsCompanion Function({
+  required String profileId,
+  required String kind,
+  required String target,
+  required DateTime at,
+  Value<bool> deleted,
+  Value<int> rowid,
+});
+typedef $$DeletionsTableUpdateCompanionBuilder = DeletionsCompanion Function({
+  Value<String> profileId,
+  Value<String> kind,
+  Value<String> target,
+  Value<DateTime> at,
+  Value<bool> deleted,
+  Value<int> rowid,
+});
+
+class $$DeletionsTableFilterComposer
+    extends Composer<_$KagamiDatabase, $DeletionsTable> {
+  $$DeletionsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get profileId => $composableBuilder(
+    column: $table.profileId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get kind => $composableBuilder(
+    column: $table.kind,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get target => $composableBuilder(
+    column: $table.target,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get at => $composableBuilder(
+    column: $table.at,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get deleted => $composableBuilder(
+    column: $table.deleted,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$DeletionsTableOrderingComposer
+    extends Composer<_$KagamiDatabase, $DeletionsTable> {
+  $$DeletionsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get profileId => $composableBuilder(
+    column: $table.profileId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get kind => $composableBuilder(
+    column: $table.kind,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get target => $composableBuilder(
+    column: $table.target,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<DateTime> get at => $composableBuilder(
+    column: $table.at,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get deleted => $composableBuilder(
+    column: $table.deleted,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$DeletionsTableAnnotationComposer
+    extends Composer<_$KagamiDatabase, $DeletionsTable> {
+  $$DeletionsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get profileId =>
+      $composableBuilder(column: $table.profileId, builder: (column) => column);
+
+  GeneratedColumn<String> get kind =>
+      $composableBuilder(column: $table.kind, builder: (column) => column);
+
+  GeneratedColumn<String> get target =>
+      $composableBuilder(column: $table.target, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get at =>
+      $composableBuilder(column: $table.at, builder: (column) => column);
+
+  GeneratedColumn<bool> get deleted =>
+      $composableBuilder(column: $table.deleted, builder: (column) => column);
+}
+
+class $$DeletionsTableTableManager
+    extends
+        RootTableManager<
+          _$KagamiDatabase,
+          $DeletionsTable,
+          DeletionRow,
+          $$DeletionsTableFilterComposer,
+          $$DeletionsTableOrderingComposer,
+          $$DeletionsTableAnnotationComposer,
+          $$DeletionsTableCreateCompanionBuilder,
+          $$DeletionsTableUpdateCompanionBuilder,
+          (
+            DeletionRow,
+            BaseReferences<_$KagamiDatabase, $DeletionsTable, DeletionRow>,
+          ),
+          DeletionRow,
+          PrefetchHooks Function()
+        > {
+  $$DeletionsTableTableManager(_$KagamiDatabase db, $DeletionsTable table)
+    : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$DeletionsTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$DeletionsTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$DeletionsTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> profileId = const Value.absent(),
+                Value<String> kind = const Value.absent(),
+                Value<String> target = const Value.absent(),
+                Value<DateTime> at = const Value.absent(),
+                Value<bool> deleted = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => DeletionsCompanion(
+                profileId: profileId,
+                kind: kind,
+                target: target,
+                at: at,
+                deleted: deleted,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String profileId,
+                required String kind,
+                required String target,
+                required DateTime at,
+                Value<bool> deleted = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => DeletionsCompanion.insert(
+                profileId: profileId,
+                kind: kind,
+                target: target,
+                at: at,
+                deleted: deleted,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$DeletionsTable, DeletionRow>(table),
+                  BaseReferences<
+                    _$KagamiDatabase,
+                    $DeletionsTable,
+                    DeletionRow
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$DeletionsTableProcessedTableManager =
+    ProcessedTableManager<
+      _$KagamiDatabase,
+      $DeletionsTable,
+      DeletionRow,
+      $$DeletionsTableFilterComposer,
+      $$DeletionsTableOrderingComposer,
+      $$DeletionsTableAnnotationComposer,
+      $$DeletionsTableCreateCompanionBuilder,
+      $$DeletionsTableUpdateCompanionBuilder,
+      (
+        DeletionRow,
+        BaseReferences<_$KagamiDatabase, $DeletionsTable, DeletionRow>,
+      ),
+      DeletionRow,
+      PrefetchHooks Function()
+    >;
 
 class $KagamiDatabaseManager {
   final _$KagamiDatabase _db;
@@ -7889,4 +8524,6 @@ class $KagamiDatabaseManager {
       $$AppSettingsTableTableManager(_db, _db.appSettings);
   $$SeriesArrivalsTableTableManager get seriesArrivals =>
       $$SeriesArrivalsTableTableManager(_db, _db.seriesArrivals);
+  $$DeletionsTableTableManager get deletions =>
+      $$DeletionsTableTableManager(_db, _db.deletions);
 }

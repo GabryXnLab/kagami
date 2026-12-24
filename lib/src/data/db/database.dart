@@ -238,6 +238,10 @@ class ReaderSettingsRows extends Table {
   /// cui si legge un webtoon senza tenere il dito sullo schermo.
   RealColumn get autoScroll => real().withDefault(const Constant(0))();
 
+  /// Quando la si è scelta: in fusione vince la più recente. Senza data (le
+  /// righe di prima) cede a una datata.
+  DateTimeColumn get updatedAt => dateTime().nullable()();
+
   @override
   Set<Column<Object>> get primaryKey => {profileId, seriesKey};
 }
@@ -259,6 +263,24 @@ class AppSettings extends Table {
   Set<Column<Object>> get primaryKey => {key};
 }
 
+/// Le cancellazioni che devono arrivare agli altri dispositivi: fondendo due
+/// copie per unione, ciò che manca da una parte torna dall'altra. Per ogni
+/// oggetto vale l'ultima riga: cancellato, oppure ([deleted] falso) rimesso da
+/// un ripristino.
+@DataClassName('DeletionRow')
+class Deletions extends Table {
+  TextColumn get profileId => text()();
+
+  /// `collection` o `bookmark` (`DeletionKind`).
+  TextColumn get kind => text()();
+  TextColumn get target => text()();
+  DateTimeColumn get at => dateTime()();
+  BoolColumn get deleted => boolean().withDefault(const Constant(true))();
+
+  @override
+  Set<Column<Object>> get primaryKey => {profileId, kind, target};
+}
+
 @DriftDatabase(
   tables: [
     Profiles,
@@ -272,6 +294,7 @@ class AppSettings extends Table {
     ReaderSettingsRows,
     AppSettings,
     SeriesArrivals,
+    Deletions,
   ],
 )
 class KagamiDatabase extends _$KagamiDatabase {
@@ -291,7 +314,7 @@ class KagamiDatabase extends _$KagamiDatabase {
   KagamiDatabase.forTesting(super.executor);
 
   @override
-  int get schemaVersion => 10;
+  int get schemaVersion => 12;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -348,6 +371,12 @@ class KagamiDatabase extends _$KagamiDatabase {
           }
           if (from < 10) {
             await migrator.addColumn(collectionRows, collectionRows.properties);
+          }
+          if (from < 11) {
+            await migrator.addColumn(readerSettingsRows, readerSettingsRows.updatedAt);
+          }
+          if (from < 12) {
+            await migrator.createTable(deletions);
           }
         },
         beforeOpen: (details) async {

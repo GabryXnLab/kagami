@@ -98,18 +98,28 @@ class Accounts {
   /// legge lancia, invece di sembrare «solo il proprietario» e perdere gli
   /// utenti al salvataggio.
   Future<List<Member>> _listForWrite() async {
-    _members = [
-      for (final row in ((await readJsonFileStrict(file))?['users'] as List? ?? const []).whereType<Map<String, Object?>>())
-        Member.fromJson(row),
-    ];
+    _members = await _read();
     return list();
   }
 
+  Future<List<Member>> _read() async => [
+        for (final row in ((await readJsonFileStrict(file))?['users'] as List? ?? const []).whereType<Map<String, Object?>>())
+          Member.fromJson(row),
+      ];
+
   Future<List<Member>> list() async {
-    final stored = _members ??= [
-      for (final row in ((await readJsonFile(file))?['users'] as List? ?? const []).whereType<Map<String, Object?>>())
-        Member.fromJson(row),
-    ];
+    var stored = _members;
+    if (stored == null) {
+      // Una lettura fallita non si tiene in memoria: per questa volta risponde
+      // col solo proprietario, e alla richiesta dopo rilegge.
+      try {
+        stored = _members = await _read();
+      } on IOException {
+        stored = const [];
+      } on FormatException {
+        stored = const [];
+      }
+    }
     final owners = stored.where((member) => member.email == owner);
     return [
       Member(email: owner, addedAt: owners.firstOrNull?.addedAt ?? DateTime.now(), owner: true),
@@ -190,7 +200,11 @@ class Accounts {
   }
 
   /// Lo spazio di un utente ammesso, aperto al primo bisogno.
-  Future<UserSpace> space(String email) => _spaces[email] ??= open(email);
+  /// Un'apertura fallita non si tiene: la richiesta dopo ci riprova.
+  Future<UserSpace> space(String email) => _spaces[email] ??= open(email).onError((Object error, StackTrace stack) {
+        unawaited(_spaces.remove(email));
+        Error.throwWithStackTrace(error, stack);
+      });
 
   /// Accende i giri di tutti: le code lasciate a metà ripartono da sole.
   Future<void> openAll() async {

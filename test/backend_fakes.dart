@@ -26,10 +26,19 @@ class MemoryReaderStore implements ReaderStore {
     return row;
   }
 
+  /// Chiamata una volta prima della prossima scrittura: un altro dispositivo
+  /// che scrive fra la lettura e la scrittura di questo.
+  Future<void> Function()? beforeWrite;
+
   @override
-  Future<void> write(ReaderRow row) async {
+  Future<bool> write(ReaderRow row, {String? expected}) async {
+    final other = beforeWrite;
+    beforeWrite = null;
+    await other?.call();
+    if (this.row?.revision != expected) return false;
     writes++;
     this.row = row;
+    return true;
   }
 
   @override

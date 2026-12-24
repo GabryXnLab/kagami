@@ -195,29 +195,47 @@ class CloudSync {
   /// Una lettura fallita lancia prima di qualunque scrittura; una riga che non
   /// c'è ancora (`null`) fa mandare su i dati di qui senza fondere niente.
   ///
+  /// Si scrive solo se la riga è ancora quella letta: due telefoni che
+  /// sincronizzano insieme non si coprono, chi arriva secondo rilegge e fonde.
+  ///
   /// `null`: la sessione non è quella dello slot (slot `guest`, o un altro
   /// account entrato mentre questo contenitore è ancora a schermo), e il
   /// backend non si è né letto né scritto: il file di uno non va nella riga
   /// dell'altro.
   Future<({DateTime at, bool merged})?> sync() async {
-    if (!_owned) return null;
-    final row = await store.read();
-    final merged = row != null && (_seen == null || row.revision != _seen);
-    if (merged) await backup.import(row.payload, ImportMode.merge);
-    return (at: await _upload(), merged: merged);
+    var merged = false;
+    for (var attempt = 0; attempt < _attempts; attempt++) {
+      if (!_owned) return null;
+      final row = await store.read();
+      if (row != null && (_seen == null || row.revision != _seen)) {
+        await backup.import(row.payload, ImportMode.merge);
+        merged = true;
+      }
+      final at = await _upload(row?.revision);
+      if (at != null) return (at: at, merged: merged);
+    }
+    throw CloudException(currentL10n().dataSyncFailed);
   }
 
-  Future<DateTime> _upload() async {
+  /// Quante volte si rilegge se un altro dispositivo scrive in mezzo.
+  static const int _attempts = 3;
+
+  /// `null` se la riga non è più quella con revisione [expected].
+  Future<DateTime?> _upload(String? expected) async {
     final revision = _newRevision();
-    await store.write(ReaderRow(
-      payload: await backup.export(),
-      // Chi ha scritto per ultimo: un altro telefono che trova una revisione
-      // diversa da quella che ricorda sa di dover fondere prima di scrivere.
-      revision: revision,
-      // Da quale dispositivo è arrivata l'ultima scrittura: l'unica cosa che
-      // permetta di capire, guardando i dati, chi ha sovrascritto cosa.
-      device: Platform.operatingSystem,
-    ));
+    final written = await store.write(
+      ReaderRow(
+        payload: await backup.export(),
+        // Chi ha scritto per ultimo: un altro telefono che trova una revisione
+        // diversa da quella che ricorda sa di dover fondere prima di scrivere.
+        revision: revision,
+        // Da quale dispositivo è arrivata l'ultima scrittura: l'unica cosa che
+        // permetta di capire, guardando i dati, chi ha sovrascritto cosa.
+        device: Platform.operatingSystem,
+      ),
+      expected: expected,
+    );
+    if (!written) return null;
     _seen = revision;
     final now = DateTime.now().toUtc();
     await user.writeSetting(lastSyncKey, now.toIso8601String());

@@ -89,6 +89,20 @@ void main() {
     expect(syncAutoMembers(c, [signals('a', type: 'manhwa')]), same(c));
   });
 
+  test('riempire non cambia la data di modifica della raccolta', () {
+    final at = DateTime.utc(2026, 1, 1);
+    final c = Collection(
+      id: 'c',
+      name: 'C',
+      seriesKeys: const [],
+      rules: const CollectionRules(types: {'manhwa'}),
+      updatedAt: at,
+    );
+    final out = syncAutoMembers(c, [signals('a', type: 'manhwa')]);
+    expect(out.seriesKeys, ['a']);
+    expect(out.updatedAt, at);
+  });
+
   test('senza cambiamenti restituisce la stessa istanza', () {
     final c = collection(keys: ['a'], auto: {'a'});
     expect(syncAutoMembers(c, [signals('a', type: 'manhwa')]), same(c));

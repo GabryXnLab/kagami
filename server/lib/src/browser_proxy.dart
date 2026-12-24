@@ -97,6 +97,8 @@ class GuardProxy {
       final target = Uri.tryParse(connect ? '//${request[1]}' : request[1]);
       if (target == null ||
           target.host.isEmpty ||
+          target.port < 1 ||
+          target.port > 65535 ||
           (connect ? !target.hasPort : !(_plain && target.scheme == 'http'))) {
         return await _refuse(client, request[1], 'richiesta non ammessa');
       }

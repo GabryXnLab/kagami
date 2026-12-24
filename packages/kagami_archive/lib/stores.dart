@@ -20,6 +20,7 @@ import 'package:path/path.dart' as p;
 import 'drive.dart';
 import 'indexes.dart';
 import 'model.dart';
+import 'transport.dart' show isIndexPath;
 
 const String seriesManifestFile = 'series.json';
 const String chapterManifestFile = 'chapter.json';
@@ -44,6 +45,35 @@ Future<void> writeAtomically(File file, List<int> bytes) async {
   await temporary.writeAsBytes(bytes, flush: true);
   await temporary.rename(file.path);
 }
+
+/// Sposta [from] in [to]. `rename` non attraversa i volumi (scheda SD, memoria
+/// condivisa): allora si copia accanto alla destinazione, si confronta, e
+/// l'originale si toglie solo a copia riuscita. Non si guarda il codice
+/// d'errore, diverso fra i sistemi: se la causa è un'altra fallisce anche la
+/// copia.
+Future<void> _move(File from, String to, Future<void> Function(File from, String to) rename) async {
+  try {
+    await rename(from, to);
+    return;
+  } on FileSystemException {
+    // Si ripiega sulla copia.
+  }
+  // Un nome fisso: il resto di un'interruzione lo riscrive il tentativo dopo.
+  final temporary = File('$to$workSuffix');
+  try {
+    await temporary.writeAsBytes(await from.readAsBytes(), flush: true);
+    if (await md5.bind(temporary.openRead()).first != await md5.bind(from.openRead()).first) {
+      throw FileSystemException('La copia non coincide con l’originale', to);
+    }
+    await temporary.rename(to);
+  } on FileSystemException {
+    if (await temporary.exists()) await temporary.delete();
+    rethrow;
+  }
+  await from.delete();
+}
+
+Future<void> _rename(File from, String to) => from.rename(to);
 
 Future<Map<String, Object?>?> readJsonFile(File file) async {
   try {
@@ -185,7 +215,8 @@ class LocalStore extends ArchiveStore {
       final rows = (await readJsonFile(file))?['series'];
       if (rows is! List) continue;
       for (final row in rows.whereType<Map>()) {
-        if (row['key'] == series.key && row['path'] is String) return row['path'] as String;
+        final path = row['path'];
+        if (row['key'] == series.key && path is String && isIndexPath(path)) return path;
       }
     }
     // Come su Drive: una serie la cui riga non c'è, o porta ancora il
@@ -338,7 +369,12 @@ class DriveStore extends ArchiveStore {
     this.mirror,
     this.uploads = 8,
     this.owned = true,
+    this.rename = _rename,
   });
+
+  /// Come un file passa dalla cartella di lavoro a [mirror]. Cambia solo nei
+  /// test, che non hanno un secondo volume.
+  final Future<void> Function(File from, String to) rename;
 
   final SyncRemote remote;
   final String folderId;
@@ -440,8 +476,13 @@ class DriveStore extends ArchiveStore {
     (await _list(_parentPath(relative)))[p.posix.basename(relative)] = item;
   }
 
+  /// Un file di passaggio per [relative] in [folder]: un nome corto, perché il
+  /// percorso appiattito di un capitolo dal titolo lungo supera i 255 byte.
+  File _temporary(String folder, String relative) =>
+      File(p.join(staging, folder, '${md5.convert(utf8.encode(relative))}${p.extension(relative)}'));
+
   Future<void> _putBytes(String relative, Uint8List bytes) async {
-    final file = File(p.join(staging, '.upload', relative.replaceAll('/', '_')));
+    final file = _temporary('.upload', relative);
     await writeAtomically(file, bytes);
     try {
       await _put(relative, file);
@@ -454,7 +495,9 @@ class DriveStore extends ArchiveStore {
   Future<String?> existingFolder(Series series) async {
     final library = await readJson(libraryFile);
     for (final row in (library?['series'] as List? ?? const []).whereType<Map>()) {
-      if (row['key'] == series.key && row['path'] is String) return row['path'] as String;
+      final path = row['path'];
+      // La libreria si condivide: un percorso che ne esce non si segue.
+      if (row['key'] == series.key && path is String && isIndexPath(path)) return path;
     }
     // Una serie del server la cui riga si è persa si riconosce dal nome: la
     // cartella finisce sempre con `[provider-id]`.
@@ -465,18 +508,36 @@ class DriveStore extends ArchiveStore {
   }
 
   @override
-  Future<Map<String, Object?>?> readJson(String relative) async {
+  Future<Map<String, Object?>?> readJson(String relative) => _readJson(relative, readJsonFile);
+
+  Future<Map<String, Object?>?> _readJson(
+    String relative,
+    Future<Map<String, Object?>?> Function(File file) read,
+  ) async {
     final item = await _item(relative);
     if (item == null || item.folder) return null;
-    final file = File(p.join(staging, '.read', relative.replaceAll('/', '_')));
+    final file = _temporary('.read', relative);
     await file.parent.create(recursive: true);
     if (await file.exists()) await file.delete();
     try {
       await remote.download(item.id, file);
-      return await readJsonFile(file);
+      return await read(file);
     } finally {
       await file.delete().catchError((_) => file);
     }
+  }
+
+  /// `library.json` per riscriverlo: `null` solo se non c'è. Uno che c'è e
+  /// non si capisce non si riscrive, o resterebbe la sola serie di adesso.
+  Future<Map<String, Object?>?> _libraryForWrite() async {
+    try {
+      final library = await _readJson(libraryFile, readJsonFileStrict);
+      final rows = library?['series'];
+      if (rows == null || rows is List) return library;
+    } on FormatException {
+      // Sotto, con lo stesso errore.
+    }
+    throw const DriveException('library.json su Drive è rovinato: non lo riscrivo.');
   }
 
   @override
@@ -525,8 +586,9 @@ class DriveStore extends ArchiveStore {
     if (mirror != null) {
       final local = await mirror.workspace(chapterPath);
       for (final name in files) {
-        final target = File(p.join(local.path, name));
-        if (!await target.exists()) await File(p.join(work.path, name)).rename(target.path);
+        // Al posto di quello che c'è: un capitolo rifatto sostituisce la
+        // copia vecchia, ricevuta compresa.
+        await _move(File(p.join(work.path, name)), p.join(local.path, name), rename);
       }
       await mirror.commitChapter(chapterPath, local, files);
     }
@@ -588,7 +650,7 @@ class DriveStore extends ArchiveStore {
 
   @override
   Future<void> writeLibraryRow(Map<String, Object?> row) async {
-    final previous = await readJson(libraryFile);
+    final previous = await _libraryForWrite();
     await _putBytes(libraryFile, Uint8List.fromList(utf8.encode(prettyJson(libraryWith(previous, row)))));
     // Chi archivia scrive anche `.nomedia`, se la libreria nasce qui: senza,
     // la galleria di un telefono che la sincronizza si riempie di album.
@@ -601,6 +663,8 @@ class DriveStore extends ArchiveStore {
   @override
   Future<void> removeSeries(String folder, String key) async {
     _mayTrash();
+    // Prima di toccare la cartella: con l'indice rovinato non si fa niente.
+    final previous = await _libraryForWrite();
     if (folder.isNotEmpty) {
       final item = await _item(folder);
       if (item != null) {
@@ -610,7 +674,6 @@ class DriveStore extends ArchiveStore {
         _folders.remove(folder);
       }
     }
-    final previous = await readJson(libraryFile);
     if (previous != null &&
         (previous['series'] as List? ?? const []).whereType<Map<String, Object?>>().any((row) => row['key'] == key)) {
       await _putBytes(libraryFile, Uint8List.fromList(utf8.encode(prettyJson(libraryWithout(previous, key)))));

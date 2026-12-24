@@ -9,6 +9,7 @@
 /// resta valida, il lettore legge la tavola.
 library;
 
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -23,7 +24,12 @@ const maxPageHeight = 40000;
 const maxPagePixels = 150000000;
 
 class VipsImageTools implements ImageTools {
-  VipsImageTools(this.scratch, {this.vips = 'vips', this.header = 'vipsheader'});
+  VipsImageTools(this.scratch,
+      {this.vips = 'vips', this.header = 'vipsheader', this.timeout = const Duration(minutes: 2)});
+
+  /// Quanto può durare una chiamata: un file fatto apposta non deve fermare
+  /// il giro per sempre.
+  final Duration timeout;
 
   final Directory scratch;
   final String vips;
@@ -48,11 +54,37 @@ class VipsImageTools implements ImageTools {
     }
   }
 
-  Future<bool> _run(String command, List<String> args) async =>
-      (await Process.run(command, args)).exitCode == 0;
+  /// L'uscita di [command], o `null` se fallisce o va oltre [timeout] (e
+  /// allora si uccide).
+  Future<String?> _exec(String command, List<String> args) async {
+    final process = await Process.start(command, args);
+    final out = process.stdout.transform(systemEncoding.decoder).join();
+    unawaited(process.stderr.drain<void>());
+    final timer = Timer(timeout, () => process.kill(ProcessSignal.sigkill));
+    final code = await process.exitCode;
+    timer.cancel();
+    return code == 0 ? await out : null;
+  }
+
+  Future<bool> _run(String command, List<String> args) async => await _exec(command, args) != null;
+
+  /// Larghezza e altezza dichiarate, o `null` se non si leggono o passano i
+  /// tetti: si controllano prima di dare il file a `vips`.
+  Future<(int, int)?> _size(File image) async {
+    Future<int?> field(String name) async => int.tryParse((await _exec(header, ['-f', name, image.path]))?.trim() ?? '');
+
+    final width = await field('width');
+    final height = await field('height');
+    if (width == null || height == null) return null;
+    if (height > maxPageHeight || width * height > maxPagePixels) return null;
+    return (width, height);
+  }
 
   @override
   Future<Uint8List?> thumbnail(File cover) => _inTemp((dir) async {
+        // Anche la copertina arriva dal sito: un PNG interlacciato enorme
+        // si decodifica intero.
+        if (await _size(cover) == null) return null;
         final out = p.join(dir.path, 'thumb.webp');
         final ok = await _run(vips, [
           'thumbnail',
@@ -70,15 +102,9 @@ class VipsImageTools implements ImageTools {
 
   @override
   Future<List<Uint8List>?> tiles(File page, List<int> heights) => _inTemp((dir) async {
-        Future<int?> field(String name) async {
-          final r = await Process.run(header, ['-f', name, page.path]);
-          return r.exitCode == 0 ? int.tryParse('${r.stdout}'.trim()) : null;
-        }
-
-        final pixels = await field('width');
-        final pageHeight = await field('height');
-        if (pixels == null || pageHeight == null) return null;
-        if (pageHeight > maxPageHeight || pixels * pageHeight > maxPagePixels) return null;
+        final size = await _size(page);
+        if (size == null) return null;
+        final (pixels, _) = size;
         // Decodificata una volta nel formato di vips, che si legge a
         // ritagli senza ridecodificare: altrimenti ogni tessera rileggerebbe
         // il WebP dall'inizio, e l'ultima costerebbe quanto la tavola.

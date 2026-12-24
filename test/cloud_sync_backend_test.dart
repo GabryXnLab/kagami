@@ -90,6 +90,23 @@ void main() {
       expect(await phone.chapters(), {'C1', 'C2'});
     });
 
+    test('un altro scrive fra lettura e scrittura: si rilegge e si fonde', () async {
+      await phone.read('C1');
+      await phone.sync.sync();
+      final tablet = _Device(store);
+      addTearDown(tablet.db.close);
+      await tablet.read('C2');
+      await phone.read('C3');
+      store.beforeWrite = () => tablet.sync.sync();
+
+      expect((await phone.sync.sync())!.merged, isTrue);
+      expect(await phone.chapters(), {'C1', 'C2', 'C3'});
+      final third = _Device(store);
+      addTearDown(third.db.close);
+      await third.sync.sync();
+      expect(await third.chapters(), {'C1', 'C2', 'C3'});
+    });
+
     test('lettura fallita: sync lancia e non scrive niente', () async {
       await phone.read('C1');
       store.readError = const SocketException('giù');
@@ -155,6 +172,12 @@ void main() {
           response.write(jsonEncode(rows));
         } else if (request.method == 'POST') {
           response.statusCode = 201;
+        } else if (request.method == 'PATCH') {
+          final revision = request.uri.queryParameters['data->>revision'];
+          response.write(jsonEncode([
+            for (final row in rows)
+              if (revision == 'eq.${(row['data'] as Map)['revision']}') {'id': row['id']},
+          ]));
         } else {
           response.statusCode = 204;
         }
@@ -228,7 +251,8 @@ void main() {
         device: 'android',
       ));
       expect(requests.last.method, 'POST');
-      expect(requests.last.headers.value('prefer'), contains('merge-duplicates'));
+      // Un inserimento vero: sopra una riga appena nata non si scrive.
+      expect(requests.last.headers.value('prefer') ?? '', isNot(contains('merge-duplicates')));
       expect(bodies.last, {
         'id': uid,
         'data': {'payload': base64Encode([1, 2, 3]), 'revision': 'rev1', 'device': 'android'},
@@ -248,9 +272,18 @@ void main() {
       expect(row!.payload, [9]);
       expect(row.revision, 'vecchia');
       expect(row.device, 'ios');
-      await store.write(ReaderRow(payload: Uint8List(0), revision: 'nuova'));
+      expect(
+        await store.write(ReaderRow(payload: Uint8List(0), revision: 'nuova'), expected: 'vecchia'),
+        isTrue,
+      );
       final body = bodies.last as Map;
-      expect(body['id'], 'uid-di-allora');
+      expect(requests.last.method, 'PATCH');
+      expect(requests.last.uri.queryParameters['id'], 'eq.uid-di-allora');
+      expect(requests.last.uri.queryParameters['data->>revision'], 'eq.vecchia');
+      expect(
+        await store.write(ReaderRow(payload: Uint8List(0), revision: 'x'), expected: 'superata'),
+        isFalse,
+      );
       expect(body.containsKey('updated_at'), isFalse);
       expect(body.containsKey('owner'), isFalse);
     });

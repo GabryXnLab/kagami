@@ -5,6 +5,7 @@ library;
 import 'package:drift/native.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:kagami/src/data/backup.dart';
 import 'package:kagami/src/data/db/database.dart';
 import 'package:kagami/src/data/user_repository.dart';
 import 'package:kagami/src/format/malf.dart';
@@ -78,6 +79,29 @@ void main() {
 
     Reading notifier() => container.read(readingProvider.notifier);
     ReadingData data() => container.read(readingProvider).value!;
+
+    test('riordinare non ridà una data: la modifica fatta altrove resta', () async {
+      final reading = container.read(readingProvider.notifier);
+      await reading.replaceCollectionsAuto([
+        for (final id in ['a', 'b'])
+          Collection(id: id, name: id, seriesKeys: const [], updatedAt: DateTime.utc(2026, 1, 1)),
+      ]);
+      // Un altro dispositivo ha rinominato «a» dopo, e la sua copia è in rete.
+      final elsewhere = KagamiDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(elsewhere.close);
+      await UserRepository(elsewhere).replaceCollections([
+        Collection(id: 'a', name: 'rinominata', seriesKeys: const [], updatedAt: DateTime.utc(2026, 2, 1)),
+      ]);
+
+      await reading.reorderCollections(1, 0);
+      final repository = UserRepository(db);
+      expect((await repository.loadCollections()).map((c) => c.id), ['b', 'a']);
+      expect((await repository.loadCollections()).map((c) => c.updatedAt), everyElement(DateTime.utc(2026, 1, 1)));
+
+      await BackupService(db).import(await BackupService(elsewhere).export(), ImportMode.merge);
+      final merged = await repository.loadCollections();
+      expect(merged.map((c) => c.name), ['b', 'rinominata']);
+    });
 
     test('il database conserva le proprietà', () async {
       await UserRepository(db).replaceCollections([

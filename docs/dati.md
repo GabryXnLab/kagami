@@ -21,11 +21,22 @@ Fatti d'area spostati dal `CLAUDE.md` di root. Codice: `lib/src/data/db/database
   per cartella (`reading_migration.dart`, segno `moved.reading:<radice>`).
   Ripristinando si sceglie se fondere o sostituire; fondendo, i capitoli letti
   si uniscono — un capitolo letto non torna mai da leggere — e sul resto vince
-  il record con `updatedAt` più recente, impostazioni comprese: la
+  il record con `updatedAt` più recente, raccolte, impostazioni e impostazioni
+  di lettura per serie (schema 11) comprese (il
+  riempimento automatico di una raccolta non ne tocca la data). Di inizio e
+  fine di una serie resta la data più vecchia; una lettura vera vince su una
+  dedotta; la
   sincronizzazione d'avvio altrimenti rimetteva il valore vecchio in rete
-  sopra una cartella di Drive appena scelta. Sessioni e segnalibri non hanno
-  un «più recente»: un indice unico li tiene una volta sola, perché la
-  sincronizzazione è una fusione e un doppione rifuso a ogni giro raddoppia.
+  sopra una cartella di Drive appena scelta. Sessioni e segnalibri stanno una
+  volta sola (indice unico), perché la sincronizzazione è una fusione e un
+  doppione rifuso a ogni giro raddoppia; di una sessione resta la versione che
+  finisce più tardi.
+- **Cancellare una raccolta o un segnalibro lascia una lapide** (`deletions`,
+  schema 12; nel backup il campo `deletions`): fondendo per unione, ciò che
+  manca da una parte tornerebbe dall'altra. Per ogni oggetto vale la lapide più
+  recente; una raccolta modificata dopo la cancellazione resta. «Sostituisci»
+  segna come rimesso ciò che il file porta, così la copia in rete non lo
+  ricancella. Un segnalibro si riconosce da serie, capitolo, tavola e data.
 - **Ogni tabella ha `profileId`.** Oggi il profilo è uno solo, ma la libreria è
   condivisa: è il gancio previsto per più lettori sullo stesso archivio.
 - **Nel database non entra la libreria.** Gli indici MALF sono già la forma
@@ -53,7 +64,9 @@ Fatti d'area spostati dal `CLAUDE.md` di root. Codice: `lib/src/data/db/database
   rinvio del risultato, e avviene in tre momenti soltanto — all'avvio, uscendo
   dall'app e a richiesta — perché mandare su i dati a ogni pagina girata
   terrebbe accesa la radio per tutta la lettura. Non si manda mai su senza
-  aver fuso (la `revision` della riga dice se un altro ha scritto), e il
+  aver fuso (la `revision` della riga dice se un altro ha scritto) e si scrive
+  solo se la riga ha ancora la `revision` letta (`PATCH` filtrato, o `INSERT`
+  se non c'è): chi arriva secondo rilegge e rifonde. Il
   backup di Android è spento: rimetteva un database vecchio che la prima
   uscita dall'app scriveva sopra l'account. `CloudSync` parla con un
   `ReaderStore`, non con le tabelle: una lettura fallita lancia e non si

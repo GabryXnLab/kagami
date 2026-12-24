@@ -47,6 +47,13 @@ class ApiError implements Exception {
 /// pagina fino a [maxBody], salvata sul disco del server.
 const int maxQueuedJobs = 1000;
 
+/// Quanto può essere lungo ciò che di un lavoro resta nella coda, riletta e
+/// riscritta intera a ogni passo.
+const int maxUrlText = 2048;
+const int maxTitleText = 1024;
+const int maxJobIds = 10000;
+const int maxIdText = 512;
+
 /// Quante serie escluse dal controllo accetta `PUT /v2/check`.
 const int maxUnfollowed = 5000;
 
@@ -77,7 +84,13 @@ class ServerApi {
     this.tickets,
     this.catalog,
     this.health,
+    this.bodyIdle = const Duration(seconds: 30),
+    this.bodyTotal = const Duration(minutes: 5),
   });
+
+  /// Quanto si aspetta il pezzo seguente di un corpo, e il corpo intero.
+  final Duration bodyIdle;
+  final Duration bodyTotal;
 
   /// `GET /v2/health`, senza token; `null` risponde solo con i nomi.
   final Future<Map<String, Object?>> Function()? health;
@@ -122,12 +135,16 @@ class ServerApi {
       status = HttpStatus.forbidden;
       await _send(response, status, {
         'error': {'code': FolderNotOwned.code, 'message': '$error'},
-      });
+      }).catchError((_) {});
     } on ApiError catch (error) {
       status = error.status;
+      // Il corpo lasciato a metà non si legge: la connessione non si riusa.
+      if (status == HttpStatus.requestTimeout || status == HttpStatus.requestEntityTooLarge) {
+        response.persistentConnection = false;
+      }
       await _send(response, error.status, {
         'error': {'code': error.code, 'message': error.message},
-      });
+      }).catchError((_) {});
     } on Object catch (error, stack) {
       status = HttpStatus.internalServerError;
       log('Errore su ${request.method} ${request.uri.path}: $error\n$stack');
@@ -149,7 +166,17 @@ class ServerApi {
   }
 
   Future<(int, Object?)> _route(HttpRequest request) async {
-    final segments = request.uri.pathSegments.where((segment) => segment.isNotEmpty).toList();
+    // La decodifica di percorso e query lancia su un `%FF`.
+    const badAddress = ApiError(HttpStatus.badRequest, 'bad_request', 'Indirizzo non valido.');
+    final List<String> segments;
+    try {
+      segments = request.uri.pathSegments.where((segment) => segment.isNotEmpty).toList();
+      request.uri.queryParameters;
+    } on FormatException {
+      throw badAddress;
+    } on ArgumentError {
+      throw badAddress;
+    }
     final method = request.method;
     // Una delle due risposte senza token: dice che qui c'è un Kagami Server, e
     // serve a Docker per sapere se è vivo. Nient'altro.
@@ -226,7 +253,9 @@ class ServerApi {
 
   /// Chi chiama, se il token vale e l'account è ammesso.
   Future<Member> _authenticate(HttpRequest request, IdentityVerifier identity, Accounts accounts) async {
-    final header = request.headers.value(HttpHeaders.authorizationHeader) ?? '';
+    // `headers.value` lancia se l'intestazione è ripetuta: vale come assente.
+    final headers = request.headers[HttpHeaders.authorizationHeader];
+    final header = headers != null && headers.length == 1 ? headers.single : '';
     const scheme = 'Bearer ', ticket = 'Kagami-Ticket ';
     final presented = header.startsWith(scheme) ? header.substring(scheme.length).trim() : '';
     final Identity who;
@@ -259,12 +288,43 @@ class ServerApi {
 
   Future<Map<String, Object?>> _body(HttpRequest request) async {
     final bytes = <int>[];
-    await for (final chunk in request) {
-      bytes.addAll(chunk);
-      if (bytes.length > maxBody) {
-        throw const ApiError(HttpStatus.requestEntityTooLarge, 'too_large', 'Richiesta troppo grande.');
+    const slow = ApiError(HttpStatus.requestTimeout, 'timeout', 'La richiesta non è arrivata in tempo.');
+    const big = ApiError(HttpStatus.requestEntityTooLarge, 'too_large', 'Richiesta troppo grande.');
+    final watch = Stopwatch()..start();
+    final done = Completer<void>();
+    Timer? idle;
+    // Si ascolta senza annullare mai: annullare la lettura del corpo fa chiudere la connessione
+    // di colpo e la risposta (408, 413) non arriva. A errore la lettura si mette in pausa e la
+    // connessione la chiude `_handle` dopo la risposta.
+    late final StreamSubscription<List<int>> subscription;
+    void fail(ApiError error) {
+      idle?.cancel();
+      if (!done.isCompleted) {
+        subscription.pause();
+        done.completeError(error);
       }
     }
+
+    void arm() {
+      idle?.cancel();
+      idle = Timer(bodyIdle, () => fail(slow));
+    }
+
+    subscription = request.listen((chunk) {
+      bytes.addAll(chunk);
+      if (bytes.length > maxBody) return fail(big);
+      // Un byte ogni tanto non azzera mai [bodyIdle].
+      if (watch.elapsed > bodyTotal) return fail(slow);
+      arm();
+    }, onError: (Object error) {
+      idle?.cancel();
+      if (!done.isCompleted) done.completeError(error);
+    }, onDone: () {
+      idle?.cancel();
+      if (!done.isCompleted) done.complete();
+    });
+    arm();
+    await done.future;
     try {
       final json = jsonDecode(utf8.decode(bytes));
       if (json is Map<String, Object?>) return json;
@@ -360,6 +420,14 @@ class ServerApi {
     if (url is! String || url.isEmpty) {
       throw const ApiError(HttpStatus.badRequest, 'bad_request', 'Manca il link della serie.');
     }
+    final title = body['title'] is String ? body['title'] as String : '';
+    final rawStart = body['start'], rawIds = body['ids'];
+    if (url.length > maxUrlText ||
+        title.length > maxTitleText ||
+        (rawStart is String && rawStart.length > maxIdText) ||
+        (rawIds is List && (rawIds.length > maxJobIds || rawIds.any((id) => id is String && id.length > maxIdText)))) {
+      throw const ApiError(HttpStatus.badRequest, 'bad_request', 'Link, titolo o capitoli troppo lunghi.');
+    }
     final Provider provider;
     try {
       provider = selectProvider(url);
@@ -422,7 +490,7 @@ class ServerApi {
     final job = ArchiveJob(
       id: id,
       url: url,
-      title: body['title'] is String ? body['title'] as String : '',
+      title: title,
       target: ArchiveTarget(destination: ArchiveDestination.drive, folderId: folderId),
       start: start,
       ids: ids,
@@ -432,6 +500,18 @@ class ServerApi {
       ahead: ahead as int?,
     );
     await files.enqueue(job);
+    // La coda sostituisce o fonde i doppioni senza toccare i file: le pagine
+    // rimaste senza lavoro si tolgono qui, o ripetere la stessa richiesta
+    // riempirebbe il disco oltre [maxQueuedJobs].
+    final kept = {for (final other in await files.jobs()) other.snapshot};
+    for (final old in {for (final other in queue) other.snapshot, page}.nonNulls) {
+      if (kept.contains(old)) continue;
+      try {
+        await File(old).delete();
+      } on FileSystemException {
+        // Già tolta da chi ha finito il lavoro.
+      }
+    }
     me.jobs.wake();
     return {'job': _job(job)};
   }

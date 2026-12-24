@@ -135,6 +135,26 @@ class OversizedFile implements Exception {
   String toString() => 'File di $bytes byte, oltre il tetto di $limit';
 }
 
+/// Scarica in [partial] la versione [version] di un file.
+///
+/// Il client di Drive riprende da ciò che il pezzo ha già: lo si tiene solo se
+/// è della stessa versione, altrimenti si cucirebbe l'inizio di un file con la
+/// fine di un altro. La versione del pezzo sta accanto, finché non è intero.
+Future<void> downloadSameVersion(
+  File partial,
+  String version,
+  Future<void> Function() download,
+) async {
+  final mark = File('${partial.path}.version.tmp');
+  if (await partial.exists() &&
+      (!await mark.exists() || await mark.readAsString() != version)) {
+    await partial.delete();
+  }
+  await mark.writeAsString(version, flush: true);
+  await download();
+  await mark.delete();
+}
+
 /// Le tavole e le copertine scaricate, con un tetto di spazio.
 ///
 /// Quando lo spazio finisce esce prima chi vale meno — [rank], che sa cosa
@@ -194,6 +214,12 @@ class DriveFileCache {
 
   String _path(String key) => p.join(directory.path, key);
 
+  File _partialOf(String key, String version) =>
+      File('${_path(key)}.${addressKey(version)}$_partial');
+
+  /// Se di questa versione c'è un pezzo da riprendere.
+  Future<bool> hasPartial(String key, String version) => _partialOf(key, version).exists();
+
   /// Il file, se c'è, senza toccare il disco.
   String? peek(String key) {
     if (!_scanned) return null;
@@ -212,14 +238,25 @@ class DriveFileCache {
   /// Mette in cache ciò che [write] scrive. Il file compare col suo nome
   /// solo a scrittura finita: una tavola troncata non deve mai sembrare
   /// buona.
-  Future<String> store(String key, Future<void> Function(File target) write) async {
+  ///
+  /// [version] è quella di ciò che si scarica: sta nel nome del pezzo, così un
+  /// tentativo interrotto si riprende solo se il file non è stato riscritto
+  /// nel frattempo — altrimenti si cucirebbe l'inizio del vecchio con la fine
+  /// del nuovo. Il pezzo di una versione superata lo butta [ready] dopo un
+  /// giorno.
+  Future<String> store(
+    String key,
+    Future<void> Function(File target) write, {
+    String version = '',
+  }) async {
     await ready();
     final existing = peek(key);
     if (existing != null) return existing;
     final target = File(_path(key));
-    // Il nome del pezzo è sempre lo stesso: un tentativo interrotto dalla rete
-    // lo lascia lì, e il prossimo riprende da dove era arrivato.
-    final temporary = File('${target.path}$_partial');
+    // Il nome del pezzo è lo stesso finché la versione non cambia: un tentativo
+    // interrotto dalla rete lo lascia lì, e il prossimo riprende da dove era
+    // arrivato.
+    final temporary = _partialOf(key, version);
     try {
       await write(temporary);
       final written = await temporary.length();

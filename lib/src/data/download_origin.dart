@@ -63,9 +63,17 @@ class DriveOrigin implements DownloadOrigin {
       await File(cached).copy(temporary.path);
       return;
     }
-    final item = await drive.resolve('${entry.path}/$relative');
+    // Se si riprende un pezzo, la versione va chiesta a Drive adesso.
+    final item = await drive.resolve(
+      '${entry.path}/$relative',
+      fresh: await temporary.exists(),
+    );
     if (item == null) throw DriveException(currentL10n().dataPageNotOnDrive);
-    await drive.client.download(item.id, temporary);
+    await downloadSameVersion(
+      temporary,
+      item.contentKey,
+      () => drive.client.download(item.id, temporary),
+    );
   }
 
   @override
@@ -97,11 +105,15 @@ class PathOrigin implements DownloadOrigin {
       await File(cached).copy(temporary.path);
       return;
     }
-    final from = await temporary.exists() ? await temporary.length() : 0;
-    await path.transport.download(
-      path.pathOf(p.posix.join(entry.path, relative)),
+    final remote = path.pathOf(p.posix.join(entry.path, relative));
+    await downloadSameVersion(
       temporary,
-      resumeFrom: from,
+      await resumeVersion(path.transport, remote),
+      () async => path.transport.download(
+        remote,
+        temporary,
+        resumeFrom: await temporary.exists() ? await temporary.length() : 0,
+      ),
     );
   }
 

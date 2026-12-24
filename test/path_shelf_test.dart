@@ -241,6 +241,19 @@ void main() {
       expect(transport.downloads.map((d) => d.$2), [0, 6]);
     });
 
+    test('un pezzo di un file poi riscritto non si riprende', () async {
+      const file = 'manga/Prova [site-Prova]/chapters/0001 - Primo [C1]/0001.webp';
+      transport
+        ..put(file, 'tavola-di-prova', etag: 'v1')
+        ..cutAfter = 6;
+      await expectLater(files.fetch(page), throwsA(isA<TransportOffline>()));
+      transport.put(file, 'TAVOLA-RIFATTA!', etag: 'v2');
+
+      final path = await files.fetch(page);
+      expect(await File(path).readAsString(), 'TAVOLA-RIFATTA!');
+      expect(transport.downloads.map((d) => d.$2), [0, 0]);
+    });
+
     test('le urgenti passano davanti ai precarichi', () async {
       const other = 'remote:s-0a0b0c0d/Prova [site-Prova]/cover.webp';
       const third = 'remote:s-0a0b0c0d/Prova [site-Prova]/cover.thumb.webp';

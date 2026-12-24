@@ -1003,9 +1003,11 @@ class ServerWorker implements JobControl {
   File get _checkFile => File(p.join(files.directory.path, checkFileName));
 
   @override
-  Future<ServerCheck> checkSettings() async {
+  Future<ServerCheck> checkSettings() => _readCheck(readJsonFile);
+
+  Future<ServerCheck> _readCheck(Future<Map<String, Object?>?> Function(File file) read) async {
     final fallback = ServerCheck(enabled: checkMinutes != null, minutes: checkMinutes ?? 4 * 60);
-    final json = await readJsonFile(_checkFile);
+    final json = await read(_checkFile);
     return json == null ? fallback : ServerCheck.fromJson(json, fallback);
   }
 
@@ -1015,7 +1017,9 @@ class ServerWorker implements JobControl {
   @override
   Future<ServerCheck> configureCheck(
       {bool? enabled, int? minutes, bool? library, Set<String>? unfollowed, bool? elsewhere}) async {
-    final settings = (await checkSettings()).copyWith(
+    // Lettura severa: un file rovinato riscritto coi valori di partenza
+    // perderebbe le serie che l'utente ha smesso di seguire.
+    final settings = (await _readCheck(readJsonFileStrict)).copyWith(
         enabled: enabled, minutes: minutes, library: library, unfollowed: unfollowed, elsewhere: elsewhere);
     await _saveCheck(settings);
     _checkTimer?.cancel();
@@ -1139,12 +1143,16 @@ class ServerWorker implements JobControl {
     }
     final gated = {for (final entry in report.gated) entry.title};
     await alerts?.checkSeriesFailed([for (final entry in report.failed) if (!gated.contains(entry.title)) entry]);
-    await _saveCheck((await checkSettings()).copyWith(
-      checkedAt: DateTime.now(),
-      checked: report.checked,
-      queued: report.queued.length,
-      failed: report.failed.length,
-    ));
+    try {
+      await _saveCheck((await _readCheck(readJsonFileStrict)).copyWith(
+        checkedAt: DateTime.now(),
+        checked: report.checked,
+        queued: report.queued.length,
+        failed: report.failed.length,
+      ));
+    } on FormatException catch (error) {
+      log('Controllo: $checkFileName è rovinato e resta com\'è ($error).');
+    }
     await _auditTurn(settings);
     if (settings.elsewhere && folder?.call() != null) _elsewhereOwed = true;
     wake();

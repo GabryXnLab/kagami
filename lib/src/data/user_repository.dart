@@ -702,8 +702,43 @@ class UserRepository {
             mode: InsertMode.insertOrIgnore,
           );
 
-  Future<void> deleteBookmark(int id) =>
-      (db.delete(db.bookmarks)..where((row) => row.id.equals(id))).go();
+  Future<void> deleteBookmark(int id) => db.transaction(() async {
+        final query = db.select(db.bookmarks)..where((row) => row.id.equals(id));
+        final row = await query.getSingleOrNull();
+        if (row == null) return;
+        await (db.delete(db.bookmarks)..where((t) => t.id.equals(id))).go();
+        await recordDeletion(
+          DeletionKind.bookmark,
+          bookmarkTarget(row.seriesKey, row.chapterId, row.page, row.createdAt),
+        );
+      });
+
+  // ---------------------------------------------------------- cancellazioni
+
+  /// Che cos'è un segnalibro uguale su due dispositivi: l'`id` della riga è
+  /// locale.
+  static String bookmarkTarget(String seriesKey, String chapterId, int page, DateTime createdAt) =>
+      jsonEncode([seriesKey, chapterId, page, createdAt.toUtc().toIso8601String()]);
+
+  /// Segna che [target] è stato tolto ([deleted]) o rimesso. Di due segni per
+  /// lo stesso oggetto resta il più recente.
+  Future<void> recordDeletion(String kind, String target, {DateTime? at, bool deleted = true}) {
+    final when = at ?? DateTime.now().toUtc();
+    final row = DeletionsCompanion.insert(
+      profileId: profileId,
+      kind: kind,
+      target: target,
+      at: when,
+      deleted: Value(deleted),
+    );
+    return db.into(db.deletions).insert(
+          row,
+          onConflict: DoUpdate((_) => row, where: (old) => old.at.isSmallerThanValue(when)),
+        );
+  }
+
+  Future<List<DeletionRow>> loadDeletions() =>
+      (db.select(db.deletions)..where((row) => row.profileId.equals(profileId))).get();
 
   /// Cancella tutto ciò che riguarda il profilo. La libreria non si tocca:
   /// l'app non ha mai cancellato niente da lì e non comincia ora.
@@ -727,6 +762,9 @@ class UserRepository {
               ..where((row) => row.profileId.equals(profileId)))
             .go();
         await (db.delete(db.seriesArrivals)
+              ..where((row) => row.profileId.equals(profileId)))
+            .go();
+        await (db.delete(db.deletions)
               ..where((row) => row.profileId.equals(profileId)))
             .go();
       });
@@ -780,4 +818,11 @@ class UserRepository {
               updatedAt: Value(at ?? DateTime.now().toUtc()),
             ),
           );
+}
+
+
+/// I generi di cancellazione che viaggiano fra dispositivi.
+abstract final class DeletionKind {
+  static const String collection = 'collection';
+  static const String bookmark = 'bookmark';
 }

@@ -23,7 +23,7 @@ import 'package:kagami/src/data/downloads.dart';
 import 'package:kagami/src/data/drive.dart';
 import 'package:kagami/src/data/page_decoder.dart';
 import 'package:kagami/src/data/sources/path_shelf.dart';
-import 'package:kagami_archive/transport.dart' show StorageTransport;
+import 'package:kagami_archive/transport.dart' show RemoteEntry, StorageTransport;
 import 'package:kagami/src/data/library.dart';
 import 'package:kagami/src/data/sentry_scrub.dart';
 import 'package:kagami/src/data/social/profile.dart';
@@ -38,6 +38,9 @@ class _BigTransport implements StorageTransport {
   _BigTransport(this.size);
 
   final int size;
+
+  @override
+  Future<RemoteEntry?> stat(String path) async => null;
 
   @override
   Future<void> download(String path, File target, {int resumeFrom = 0}) =>

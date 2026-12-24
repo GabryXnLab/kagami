@@ -840,7 +840,11 @@ class FolderSync {
         final item = _remoteFiles[path]!;
         await file.parent.create(recursive: true);
         final partial = File('${file.path}.part');
-        await remote.download(item.id, partial);
+        await downloadSameVersion(
+          partial,
+          item.contentKey,
+          () => remote.download(item.id, partial),
+        );
         await partial.rename(file.path);
         final modified = item.modified;
         if (modified != null) {

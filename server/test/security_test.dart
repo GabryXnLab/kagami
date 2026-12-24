@@ -275,9 +275,11 @@ void main() {
             body: path.startsWith('/v2/ongoing') ? {'wanted': 1} : null);
         expect(status, anyOf(400, 404), reason: path);
       }
-      for (final title in ['../../../$marker', '/tmp/$marker', '..\\..\\$marker', '$marker\u0000.json', 'x' * 100000]) {
+      for (final title in ['../../../$marker', '/tmp/$marker', '..\\..\\$marker', '$marker\u0000.json']) {
         expect((await call('POST', '/v2/jobs', body: {'url': 'https://mangak.io/s${title.length}', 'title': title})).$1, 201);
       }
+      // Un titolo enorme ha il suo tetto (1024): rifiutato, non salvato.
+      expect((await call('POST', '/v2/jobs', body: {'url': 'https://mangak.io/enorme', 'title': 'x' * 100000})).$1, 400);
       // Gli altri file di test scrivono nella stessa cartella temporanea:
       // qui si cerca solo ciò che questo test avrebbe potuto creare.
       expect([for (final entry in server.dir.parent.listSync()) p.basename(entry.path)].where((n) => n.contains(marker)),

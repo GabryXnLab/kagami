@@ -58,15 +58,29 @@ lib/
     data/page_decoder.dart     file interi col codec di Flutter, fasce e tessere dal Kotlin
     data/phone_tiles.dart      tessere fatte dal telefono per le tavole alte non tagliate
     data/reader_probe.dart     misure di fluidità del lettore, accese dalle impostazioni
-    providers.dart             grafo delle dipendenze
+    providers.dart             grafo delle dipendenze (i domini stanno nei `providers_*.dart` qui sotto)
+    providers_account.dart copie di sicurezza, account e sincronizzazione dei dati
+    providers_archive.dart la coda dei download dai siti sul telefono
+    providers_cleanup.dart liberare spazio: capitoli letti e pulizia automatica
+    providers_downloads.dart i download dei capitoli sul telefono
+    providers_drive.dart   Drive: cartella, accesso, cache delle tavole, repository
+    providers_engine.dart  chi scarica e chi controlla (telefono o server)
+    providers_folder_sync.dart la sincronizzazione della cartella con Drive
+    providers_library.dart la libreria unita: catalogo, serie, capitoli, pagine
+    providers_library_view.dart filtri, disposizione, selezione, cronologia
+    providers_maintenance.dart i lavori che tengono in ordine i dati
+    providers_preferences.dart preferenze del lettore e dell'interfaccia
+    providers_read_ahead.dart lo scaricamento «man mano» davanti al lettore
+    providers_server.dart  il server collegato: collegamento, inviti, coda
+    providers_shelf.dart   novità e segnali: libreria incrociata con lo stato di lettura
     providers_sources.dart     le sorgenti in più: lista salvata e segreti (`librarySourcesProvider`) e la loro composizione (`storageSourcesProvider`)
     providers_shares.dart      la libreria condivisa: `driveAccessProvider`, `driveShareReadersProvider` (con la passata delle scadenze) e `driveShareSweepProvider` (avvio e secondo piano)
     ui/app_shell.dart          le quattro destinazioni
     ui/account_scope.dart      `ProviderScope` a chiave di slot: cambiare account ricrea il contenitore
     ui/home_screen.dart        riprendi, aggiornamenti, da iniziare, simili
     ui/library_screen.dart     griglia, ricerca, filtri; griglia riusabile
-    ui/series_screen.dart      scheda: metadati, capitoli, stato e voto
-    ui/reader_screen.dart      lettore continuo e paginato
+    ui/series_screen.dart      scheda: metadati, capitoli, stato e voto; i pezzi in `series_{header,actions,shelf,details,chapter_list}.dart`, la logica senza widget in `series_logic.dart`
+    ui/reader_screen.dart      lettore continuo e paginato; i pezzi in `reader_{view,pages,controls,sheets}.dart`, la logica senza widget in `reader_logic.dart`
     ui/collections_screen.dart raccolte automatiche e manuali, aperte dalla libreria
     ui/history_screen.dart     cronologia per giorno e incognito
     ui/statistics_screen.dart  numeri e grafici della lettura

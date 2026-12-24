@@ -106,9 +106,14 @@ class Jwt {
   final List<int> signed;
   final List<int> signature;
 
+  /// `null` anche per un numero fuori dalle date rappresentabili: `exp` si
+  /// legge prima della firma, e `1e300` non deve diventare un 500.
   DateTime? time(String claim) {
     final seconds = claims[claim];
-    return seconds is num ? DateTime.fromMillisecondsSinceEpoch((seconds * 1000).round()) : null;
+    if (seconds is! num) return null;
+    final millis = seconds * 1000;
+    if (!millis.isFinite || millis.abs() > 8640000000000000) return null;
+    return DateTime.fromMillisecondsSinceEpoch(millis.round());
   }
 
   static Map<String, Object?> _json(String part) {
@@ -120,15 +125,35 @@ class Jwt {
 
 const Duration _skew = Duration(minutes: 1);
 
+/// Il corpo più grande accettato da chi rilascia i token.
+const int maxProviderBody = 1024 * 1024;
+
+/// Il corpo di una risposta dell'emittente, con un tetto di tempo e di byte:
+/// senza, uno che manda le intestazioni e poi tace terrebbe fermi tutti
+/// quelli che aspettano la stessa lettura delle chiavi.
+Future<String> _providerText(HttpClientResponse response, Duration timeout) {
+  Future<String> read() async {
+    final bytes = <int>[];
+    await for (final chunk in response) {
+      bytes.addAll(chunk);
+      if (bytes.length > maxProviderBody) throw const FormatException('Risposta troppo grande');
+    }
+    return utf8.decode(bytes);
+  }
+
+  return read().timeout(timeout);
+}
+
 /// Le chiavi RSA pubblicate da un emittente (JWKS), tenute per il
 /// `max-age` della risposta. Un `kid` che non si conosce fa rileggere
 /// l'elenco, ma al più una volta al minuto, così un token inventato non
 /// diventa una richiesta all'emittente. Un 404 è «nessuna chiave», riletto
 /// dopo un'ora; un emittente che non risponde è [IdentityUnavailable].
 class KeySet {
-  KeySet(this.url, this._clock);
+  KeySet(this.url, this._clock, {this.timeout = const Duration(seconds: 20)});
 
   final Uri url;
+  final Duration timeout;
   final DateTime Function() _clock;
 
   Map<String, RsaKey> _keys = const {};
@@ -158,8 +183,8 @@ class KeySet {
     final http = HttpClient()..connectionTimeout = const Duration(seconds: 10);
     try {
       final request = await http.getUrl(url);
-      final response = await request.close().timeout(const Duration(seconds: 20));
-      final body = await utf8.decodeStream(response);
+      final response = await request.close().timeout(timeout);
+      final body = await _providerText(response, timeout);
       if (response.statusCode == HttpStatus.notFound) {
         _keys = const {};
         _published = false;
@@ -172,13 +197,20 @@ class KeySet {
       final json = jsonDecode(body);
       final rows = json is Map ? json['keys'] : null;
       if (rows is! List) throw IdentityUnavailable('Chiavi di ${url.host} non valide.');
-      _keys = {
-        for (final row in rows.whereType<Map>())
-          if (row['kid'] is String && row['n'] is String && row['e'] is String)
-            row['kid'] as String: (n: _big(row['n'] as String), e: _big(row['e'] as String)),
-      };
+      final keys = <String, RsaKey>{};
+      for (final row in rows.whereType<Map>()) {
+        final (kid, n, e) = (row['kid'], row['n'], row['e']);
+        if (kid is! String || n is! String || e is! String) continue;
+        try {
+          keys[kid] = (n: _big(n), e: _big(e));
+        } on FormatException {
+          // Una riga guasta non toglie le altre.
+        }
+      }
+      _keys = keys;
       _published = true;
-      final maxAge = RegExp(r'max-age=(\d+)').firstMatch(response.headers.value('cache-control') ?? '');
+      // `headers.value` lancia se l'intestazione è ripetuta, come fanno certi gateway.
+      final maxAge = RegExp(r'max-age=(\d+)').firstMatch(response.headers['cache-control']?.join(',') ?? '');
       _until = _clock().add(Duration(seconds: int.tryParse(maxAge?.group(1) ?? '') ?? 3600));
     } on IdentityUnavailable {
       rethrow;
@@ -336,7 +368,7 @@ class BackendVerifier implements IdentityVerifier {
         ..set(HttpHeaders.authorizationHeader, 'Bearer $token')
         ..set('apikey', anonKey);
       final response = await request.close().timeout(const Duration(seconds: 20));
-      final body = await utf8.decodeStream(response).timeout(const Duration(seconds: 20));
+      final body = await _providerText(response, const Duration(seconds: 20));
       if (response.statusCode == HttpStatus.unauthorized || response.statusCode == HttpStatus.forbidden) {
         throw const IdentityError('Il backend non riconosce il token: rifai l\'accesso nell\'app.');
       }

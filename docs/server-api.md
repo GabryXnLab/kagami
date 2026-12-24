@@ -457,7 +457,7 @@ condivisione nuova o rinnovata mentre il server non rispondeva) e lo rimanda.
 Va nella coda di chi chiama e sul suo Drive, nella sua cartella: senza
 permesso o cartella, `409 drive_not_ready`. Una coda tiene al più 1000
 lavori (ognuno può portare una pagina fino al limite del corpo, salvata sul
-disco del server): oltre, `429 queue_full` finché il giro non ne smaltisce. Senza `start` né `ids` si
+disco del server): oltre, `429 queue_full` finché il giro non ne smaltisce. Tetti: `url` 2048 caratteri, `title` 1024, `ids` 10000 elementi, ogni id e `start` 512. Un corpo promesso e non mandato in tempo ha `408 timeout`. Senza `start` né `ids` si
 scarica tutta la serie. In ogni caso `series.json` ha l'elenco completo dei
 capitoli (MALF). Lo stesso link già in coda viene sostituito, se non è
 quello in corso e se il lavoro nuovo non è `automatic`. Risponde

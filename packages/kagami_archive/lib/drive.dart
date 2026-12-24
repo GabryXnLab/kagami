@@ -245,6 +245,7 @@ class DriveClient {
       // fotogrammi alla schermata che si stava aprendo.
       final source = await utf8.decodeStream(_watch(response));
       final result = await Isolate.run(() => _parsePage(source));
+      // `null` anche per ciò che non è JSON: la pagina di un captive portal.
       if (result == null) {
         throw const DriveException('Risposta di Drive non valida');
       }
@@ -254,8 +255,16 @@ class DriveClient {
     return items;
   }
 
+  static Object? _decode(String source) {
+    try {
+      return jsonDecode(source);
+    } on FormatException {
+      return null;
+    }
+  }
+
   static ({List<DriveItem> items, String? next})? _parsePage(String source) {
-    final json = jsonDecode(source);
+    final json = _decode(source);
     if (json is! Map<String, Object?>) return null;
     return (
       items: (json['files'] as List? ?? const [])
@@ -358,7 +367,8 @@ class DriveClient {
 
   /// Una connessione che resta aperta senza portare niente è peggio di una
   /// che cade: non dà errore, aspetta. Dopo un po' di silenzio la si chiude
-  /// e ci pensa chi riprova — dal punto in cui era arrivata.
+  /// e ci pensa chi riprova — dal punto in cui era arrivata. Una che cade a
+  /// metà del corpo è la stessa rete che manca.
   Stream<List<int>> _watch(Stream<List<int>> body) => body.timeout(
         stall,
         onTimeout: (sink) {
@@ -367,6 +377,12 @@ class DriveClient {
             ..addError(const DriveOffline('La connessione si è fermata'))
             ..close();
         },
+      ).handleError(
+        (Object _) {
+          network.failed();
+          throw const DriveOffline('La connessione si è interrotta');
+        },
+        test: (error) => error is HttpException || error is SocketException,
       );
 
   Future<HttpClientResponse> _get(Uri uri, {int from = 0}) =>
@@ -525,7 +541,7 @@ class DriveClient {
       '/drive/v3/files/${Uri.encodeComponent(id)}',
       {'fields': 'id,ownedByMe', 'supportsAllDrives': 'true'},
     ));
-    final json = jsonDecode(await utf8.decodeStream(_watch(response)));
+    final json = _decode(await utf8.decodeStream(_watch(response)));
     if (json is! Map<String, Object?>) {
       throw const DriveException('Risposta di Drive non valida');
     }
@@ -702,7 +718,7 @@ class DriveClient {
     Future<HttpClientResponse> Function(String? expiry) write,
   ) async {
     Future<DrivePermission> run(String? expiry) async {
-      final json = jsonDecode(await utf8.decodeStream(_watch(await write(expiry))));
+      final json = _decode(await utf8.decodeStream(_watch(await write(expiry))));
       if (json is! Map<String, Object?> || json['id'] is! String) {
         throw const DriveException('Risposta di Drive non valida');
       }
@@ -734,7 +750,7 @@ class DriveClient {
     final permissions = <DrivePermission>[];
     String? page;
     do {
-      final json = jsonDecode(await utf8.decodeStream(_watch(await _get(_permissions(folderId, null, {
+      final json = _decode(await utf8.decodeStream(_watch(await _get(_permissions(folderId, null, {
         'fields': 'nextPageToken,permissions($_permissionFields)',
         'pageSize': '100',
         'pageToken': ?page,
@@ -765,7 +781,7 @@ class DriveClient {
       };
 
   Future<DriveItem> _item(HttpClientResponse response) async {
-    final json = jsonDecode(await utf8.decodeStream(_watch(response)));
+    final json = _decode(await utf8.decodeStream(_watch(response)));
     if (json is! Map<String, Object?> || json['id'] is! String) {
       throw const DriveException('Risposta di Drive non valida');
     }

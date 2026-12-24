@@ -23,7 +23,9 @@ Fatti d'area spostati dal `CLAUDE.md` di root. Codice: `lib/src/data/drive*.dart
   falliscono subito, la cache si legge lo stesso, le tavole mostrano un
   avviso che sparisce quando la rete torna (le riprova `PageBandCache`).
   I download riprendono con `Range`, quindi un file `.part` non si cancella
-  per un errore di rete. Chi aggiunge una richiesta a Drive passa da
+  per un errore di rete. Un pezzo si riprende solo se il file è della stessa
+  versione (nel nome del pezzo per la cache, in `.version.tmp` per le copie),
+  e la versione si richiede alla sorgente prima di riprendere. Chi aggiunge una richiesta a Drive passa da
   `DriveClient`, che sa tutto questo.
   Tornando in primo piano `AppShell` chiama `NetworkMonitor.resumed()`: una sonda
   da capo (non quella rimasta appesa sui socket sospesi), un secondo tentativo dopo

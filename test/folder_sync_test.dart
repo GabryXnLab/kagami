@@ -265,6 +265,27 @@ void main() {
 
     File local(String path) => File(p.joinAll([root, ...path.split('/')]));
 
+    test('un pezzo di una versione di prima non si cuce con quella nuova', () async {
+      drive.put('library.json', 'vecchia-vecchia-vecchia');
+      drive.cutAfter = 10;
+      await sync(SyncDirection.download).run();
+      expect(File(p.join(root, 'library.json')).existsSync(), isFalse);
+
+      // Fra un giro e l'altro l'archiviatore ha riscritto l'indice.
+      drive.put('library.json', 'NUOVA NUOVA NUOVA NUOVA NUOVA');
+      await sync(SyncDirection.download).run();
+      expect(File(p.join(root, 'library.json')).readAsStringSync(), 'NUOVA NUOVA NUOVA NUOVA NUOVA');
+    });
+
+    test('lo stesso file interrotto riprende da dove era', () async {
+      drive.put('library.json', 'abcdefghijklmnop');
+      drive.cutAfter = 10;
+      await sync(SyncDirection.download).run();
+      await sync(SyncDirection.download).run();
+      expect(File(p.join(root, 'library.json')).readAsStringSync(), 'abcdefghijklmnop');
+      expect(Directory(root).listSync().map((e) => p.basename(e.path)), ['library.json']);
+    });
+
     test('scarica, carica, ricorda e al secondo giro non fa niente', () async {
       drive.put('library.json', 'indice');
       drive.put('S/chapters/0001/0001.webp', 'tavola');
@@ -388,6 +409,9 @@ class FakeRemote implements SyncRemote {
   var _next = 0;
   bool offline = false;
 
+  /// Il prossimo download si interrompe dopo questi caratteri.
+  int? cutAfter;
+
   String _id() => 'id${_next++}';
 
   String _folderFor(String path) {
@@ -456,7 +480,18 @@ class FakeRemote implements SyncRemote {
   @override
   Future<void> download(String id, File target) async {
     _check();
-    await target.writeAsString(_contents[id]!);
+    // Come il client vero: riprende da ciò che [target] ha già, e una
+    // connessione caduta lascia sul disco quello che era arrivato.
+    final have = await target.exists() ? await target.readAsString() : '';
+    final content = _contents[id]!;
+    final rest = content.substring(have.length.clamp(0, content.length));
+    final cut = cutAfter;
+    if (cut != null) {
+      cutAfter = null;
+      await target.writeAsString(have + rest.substring(0, cut));
+      throw const DriveOffline();
+    }
+    await target.writeAsString(have + rest);
   }
 
   @override

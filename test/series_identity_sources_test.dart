@@ -182,7 +182,9 @@ void main() {
       // Ripristino del backup in modalità «sostituisci».
       'src/data/backup.dart|chapterReads': 1,
       'src/data/backup.dart|progresses': 1,
-      'src/data/backup.dart|bookmarks': 1,
+      // Il secondo: un segnalibro tolto a mano su un altro dispositivo, che
+      // la fusione toglie anche qui (la sua lapide).
+      'src/data/backup.dart|bookmarks': 2,
       'src/data/backup.dart|readerSettingsRows': 1,
       'src/data/backup.dart|seriesStates': 1,
       // Migrazione: doppioni di segnalibri e sessioni.

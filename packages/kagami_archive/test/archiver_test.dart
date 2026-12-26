@@ -609,6 +609,49 @@ void main() {
       expect(File(p.join(libraryPath(), 'reading', 'downloads.json')).existsSync(), isTrue);
     });
 
+    // La cartella scelta su una scheda SD: `rename` dallo spazio dell'app non ci arriva.
+    Future<void> otherVolume(File from, String to) async =>
+        throw FileSystemException('rename', from.path, const OSError('Cross-device link', 18));
+    DriveStore acrossVolumes() => DriveStore(
+          remote: drive,
+          folderId: FakeDrive.root,
+          staging: p.join(temporary.path, 'staging'),
+          mirror: LocalStore(libraryPath()),
+          rename: otherVolume,
+        );
+
+    test('Drive e telefono su due volumi: il capitolo si copia, intero', () async {
+      final result = await local(store: acrossVolumes()).download(series, ids: {'1'});
+      expect(result.failed, isEmpty);
+      final chapter = p.join(libraryPath(), result.folder, 'chapters', '0001 - Chapter 1 [C1]');
+      expect(Directory(chapter).listSync().map((e) => p.basename(e.path)).toSet(),
+          {'0001.webp', '0002.webp', 'chapter.json'});
+      expect(File(p.join(chapter, '0002.webp')).readAsBytesSync(), http.images[http.urls[1]![1]]);
+      expect(Directory(p.join(temporary.path, 'staging')).listSync(recursive: true).whereType<File>(), isEmpty);
+    });
+
+    test('Drive e telefono su due volumi: se la copia fallisce l’originale resta', () async {
+      final target = acrossVolumes();
+      final work = await target.workspace('S/chapters/1');
+      final page = File(p.join(work.path, '0001.webp'))..writeAsBytesSync([1, 2, 3]);
+      File(p.join(work.path, 'chapter.json')).writeAsStringSync('{}');
+      // Una cartella al posto della tavola: la copia non può prendere il nome.
+      final obstacle = Directory(p.join(libraryPath(), 'S', 'chapters', '1.part', '0001.webp'))
+        ..createSync(recursive: true);
+      await expectLater(
+        target.commitChapter('S/chapters/1', work, ['0001.webp', 'chapter.json']),
+        throwsA(isA<FileSystemException>()),
+      );
+      expect(page.readAsBytesSync(), [1, 2, 3]);
+      expect(obstacle.parent.listSync().map((e) => p.basename(e.path)), ['0001.webp']);
+      expect(Directory(p.join(libraryPath(), 'S', 'chapters', '1')).existsSync(), isFalse);
+
+      obstacle.deleteSync();
+      await target.commitChapter('S/chapters/1', work, ['0001.webp', 'chapter.json']);
+      expect(File(p.join(libraryPath(), 'S', 'chapters', '1', '0001.webp')).readAsBytesSync(), [1, 2, 3]);
+      expect(work.existsSync(), isFalse);
+    });
+
     test('togliere una serie la manda nel cestino e lascia le righe degli altri', () async {
       final other = {'key': 'mangak:ALTRO', 'path': 'Altro [mangak-ALTRO]', 'title': 'Altro'};
       drive.place('library.json', utf8.encode(jsonEncode({'format': 'malf', 'formatVersion': 1, 'series': [other]})));

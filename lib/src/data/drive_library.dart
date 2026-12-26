@@ -425,17 +425,22 @@ class DriveRepository implements LibraryShelf {
       '$addressPrefix${entry.path}/$relative';
 
   /// Da un percorso relativo alla radice alla voce di Drive.
-  Future<DriveItem?> resolve(String relative) async {
+  ///
+  /// Con [fresh] il file si richiede a Drive invece di leggerlo dagli elenchi
+  /// tenuti da parte: serve a chi sta per riprendere un download.
+  Future<DriveItem?> resolve(String relative, {bool fresh = false}) async {
     final segments = p.posix.split(p.posix.normalize(relative));
     if (segments.isEmpty) return null;
     var item = _root[segments.first];
-    if (segments.length == 2) {
+    if (segments.length == 2 && !fresh) {
       final known = _series[segments.first]?[segments.last];
       if (known != null) return known;
     }
-    for (final name in segments.skip(1)) {
+    for (var i = 1; i < segments.length; i++) {
       if (item == null || !item.folder) return null;
-      item = await _child(item.id, name);
+      item = fresh && i == segments.length - 1
+          ? (await _listing(item.id, fresh: true))[segments[i]]
+          : await _child(item.id, segments[i]);
     }
     return item;
   }
@@ -948,7 +953,13 @@ class DriveFiles implements RemoteFiles {
     final relative = _relative(address);
     for (var attempt = 1;; attempt++) {
       try {
-        final item = await repository.resolve(relative);
+        final key = repository.cacheKeyOf(relative);
+        var item = await repository.resolve(relative);
+        // Un pezzo da riprendere vale solo per la versione che Drive ha
+        // adesso, e l'elenco tenuto da parte può essere di prima.
+        if (item != null && await cache.hasPartial(key, item.contentKey)) {
+          item = await repository.resolve(relative, fresh: true);
+        }
         if (item == null || item.folder) {
           throw DriveException(currentL10n().dataPageNotOnDrive);
         }
@@ -958,13 +969,15 @@ class DriveFiles implements RemoteFiles {
         }
         final started = DateTime.now();
         var bytes = 0;
+        final found = item;
         final path = await cache.store(
-          repository.cacheKeyOf(relative),
+          key,
           (target) async {
             final before = await target.exists() ? await target.length() : 0;
-            await repository.client.download(item.id, target);
+            await repository.client.download(found.id, target);
             bytes = await target.length() - before;
           },
+          version: found.contentKey,
         );
         _measure(bytes, DateTime.now().difference(started));
         return path;

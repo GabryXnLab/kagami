@@ -507,6 +507,7 @@ class Collection {
     CollectionTraits? traits,
     Set<String>? autoKeys,
     Set<String>? skipped,
+    DateTime? updatedAt,
   }) =>
       Collection(
         id: id,
@@ -514,7 +515,7 @@ class Collection {
         seriesKeys: seriesKeys ?? this.seriesKeys,
         color: color ?? this.color,
         order: order ?? this.order,
-        updatedAt: DateTime.now().toUtc(),
+        updatedAt: updatedAt ?? DateTime.now().toUtc(),
         rules: rules ?? this.rules,
         traits: traits ?? this.traits,
         autoKeys: autoKeys ?? this.autoKeys,

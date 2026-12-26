@@ -209,6 +209,7 @@ class TestServer {
     String? id,
     IdentityVerifier? tickets,
     ServerCatalog? catalog,
+    Duration bodyIdle = const Duration(seconds: 30),
   }) async {
     final dir = await Directory.systemTemp.createTemp('kagami-api-');
     final spaces = <String, FakeSpace>{};
@@ -227,6 +228,7 @@ class TestServer {
       id: id,
       tickets: tickets,
       catalog: catalog,
+      bodyIdle: bodyIdle,
     );
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     server.listen(api.handle);

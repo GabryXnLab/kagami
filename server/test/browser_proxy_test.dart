@@ -60,6 +60,37 @@ void main() {
     expect(answer, startsWith('HTTP/1.1 403'));
   });
 
+  test('richieste malformate: chiuse senza risolvere niente, e il proxy resta in piedi', () async {
+    final asked = <String>[];
+    final proxy = await GuardProxy.start((host) async {
+      asked.add(host);
+      return null;
+    });
+    addTearDown(proxy.close);
+    Future<String> answer(String request) async {
+      final socket = await Socket.connect(InternetAddress.loopbackIPv4, proxy.port);
+      addTearDown(socket.destroy);
+      socket.done.ignore();
+      socket.write(request);
+      return socket.cast<List<int>>().transform(latin1.decoder).handleError((Object _) {}).join()
+          .timeout(const Duration(seconds: 10));
+    }
+
+    for (final line in [
+      'CONNECT senza-porta HTTP/1.1',
+      'CONNECT host:999999 HTTP/1.1',
+      'GET /relativa HTTP/1.1',
+      'GET file:///etc/passwd HTTP/1.1',
+      'spazzatura',
+    ]) {
+      expect(await answer('$line\r\n\r\n'), anyOf(isEmpty, startsWith('HTTP/1.1 403')), reason: line);
+    }
+    expect(await answer('a' * 20000), isEmpty);
+    expect(asked, isEmpty);
+    expect(await answer('CONNECT interno:443 HTTP/1.1\r\n\r\n'), startsWith('HTTP/1.1 403'));
+    expect(asked, ['interno']);
+  });
+
   test('contenitore: il proxy chiude chi non viene dal contenitore del browser', () async {
     Future<String> request(GuardProxy proxy) async {
       final socket = await Socket.connect(InternetAddress.loopbackIPv4, proxy.port);

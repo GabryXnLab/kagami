@@ -819,6 +819,9 @@ Collection syncAutoMembers(Collection c, Iterable<SeriesSignals> library) {
       ...add,
     ],
     autoKeys: {...c.autoKeys.where((k) => !drop.contains(k)), ...add},
+    // Non è una modifica dell'utente: con una data nuova, un telefono rimasto
+    // indietro vincerebbe nella fusione su un nome cambiato altrove.
+    updatedAt: c.updatedAt,
   );
 }
 

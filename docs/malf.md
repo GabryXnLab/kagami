@@ -84,6 +84,17 @@ MangaArchive/
         0001.webp
 ```
 
+### Nomi delle cartelle
+
+Il nome di una cartella di serie (`<titolo> [<provider>-<id>]`) o di capitolo
+(`<numero> - <titolo> [<id>]`) sta entro **250 byte in UTF-8**: Android e Linux
+ne ammettono 255, e la cartella di lavoro aggiunge `.part`. I limiti per
+caratteri sui titoli non bastano (in cinese o coreano un carattere vale tre
+byte). Oltre il limite si accorcia solo il titolo, a caratteri interi e senza
+spazi o punti finali; numero, id e suffisso `[…]` restano. Un nome che ci stava
+già non cambia. La regola vale per tutti quelli che scrivono, MangaArchive
+compreso: due nomi diversi per la stessa cartella la sdoppierebbero.
+
 ### Percorsi ammessi
 
 Ogni percorso scritto in un indice (`path` di serie e capitolo, `cover`,

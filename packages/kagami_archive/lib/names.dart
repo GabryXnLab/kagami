@@ -6,6 +6,8 @@
 /// cartella accanto alla prima.
 library;
 
+import 'dart:convert';
+
 import 'package:unorm_dart/unorm_dart.dart' as unorm;
 
 import 'model.dart';
@@ -44,19 +46,40 @@ String safeName(String value, {int limit = 100}) {
   return name.isEmpty ? 'Senza titolo' : name;
 }
 
+/// Il nome di una cartella deve stare nei 255 byte di Android e Linux, col
+/// suffisso di lavoro `.part`: chi taglia per caratteri, con un titolo in
+/// cinese o coreano li supera. Si accorcia solo il titolo, e solo quando il
+/// nome intero non si potrebbe creare.
+const int _nameBytes = 250;
+
+String _fit(String title, String rest) {
+  var room = _nameBytes - utf8.encode(rest).length;
+  final kept = <int>[];
+  for (final rune in title.runes) {
+    room -= utf8.encode(String.fromCharCode(rune)).length;
+    if (room < 0) return '${_stripRight(String.fromCharCodes(kept))}$rest';
+    kept.add(rune);
+  }
+  return '$title$rest';
+}
+
 String chapterPrefix(String number) {
   final match = RegExp(r'^(\d+)(\.\d+)?$').firstMatch(number);
   if (match != null) return match[1]!.padLeft(4, '0') + (match[2] ?? '');
   return safeName(number.isEmpty ? 'extra' : number, limit: 20);
 }
 
-String seriesFolderName(Series series) =>
-    '${safeName(series.title, limit: 70)} '
-    '[${safeName(series.provider, limit: 20)}-${safeName(series.id, limit: 30)}]';
+String seriesFolderName(Series series) => _fit(
+      safeName(series.title, limit: 70),
+      ' [${safeName(series.provider, limit: 20)}-${safeName(series.id, limit: 30)}]',
+    );
 
-String chapterFolderName(Chapter chapter) =>
-    '${chapterPrefix(chapter.number)} - ${safeName(chapter.title, limit: 75)} '
-    '[${safeName(chapter.id, limit: 30)}]';
+String chapterFolderName(Chapter chapter) {
+  final prefix = '${chapterPrefix(chapter.number)} - ';
+  final suffix = ' [${safeName(chapter.id, limit: 30)}]';
+  final fitted = _fit(safeName(chapter.title, limit: 75), '$suffix$prefix');
+  return '$prefix${fitted.substring(0, fitted.length - suffix.length - prefix.length)}$suffix';
+}
 
 /// Il numero con cui un capitolo si ordina, se ne ha uno.
 double? sortKey(String? number) {

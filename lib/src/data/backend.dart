@@ -146,8 +146,11 @@ abstract interface class ReaderStore {
   /// `null` chi chiama conclude che può scrivere senza fondere.
   Future<ReaderRow?> read();
 
-  /// Sostituisce la riga per intero. La data la mette il backend.
-  Future<void> write(ReaderRow row);
+  /// Sostituisce la riga per intero, ma solo se è ancora quella letta per
+  /// ultima: [expected] è la sua `revision`, `null` se non ce n'era una.
+  /// `false`, senza scrivere, se nel frattempo ha scritto un altro
+  /// dispositivo. La data la mette il backend.
+  Future<bool> write(ReaderRow row, {String? expected});
 
   /// Toglie la riga. I dati sul dispositivo non c'entrano.
   Future<void> delete();

@@ -5,7 +5,7 @@ library;
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:kagami_archive/stores.dart' show readJsonFile;
+import 'package:kagami_archive/stores.dart' show readJsonFile, readJsonFileStrict;
 
 import 'config.dart' show writeSecret;
 
@@ -53,9 +53,10 @@ class ShareKeeper {
     return result;
   }
 
-  Future<List<HeldShare>> list() async => [
-        for (final row in (await readJsonFile(file))?['shares'] as List? ?? const [])
-          ?HeldShare.fromJson(row),
+  Future<List<HeldShare>> list() async => _parse(await readJsonFile(file));
+
+  static List<HeldShare> _parse(Map<String, Object?>? json) => [
+        for (final row in json?['shares'] as List? ?? const []) ?HeldShare.fromJson(row),
       ];
 
   Future<void> replace(List<HeldShare> shares) => _serial(() => _save(shares));
@@ -80,7 +81,11 @@ class ShareKeeper {
       }
     }
     if (done.isNotEmpty) {
-      await _serial(() async => _save([for (final share in await list()) if (!done.contains(share)) share]));
+      // Severa: un elenco che adesso non si legge non si riscrive da vuoto.
+      await _serial(() async => _save([
+            for (final share in _parse(await readJsonFileStrict(file)))
+              if (!done.contains(share)) share,
+          ]));
     }
     return problems;
   }

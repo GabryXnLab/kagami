@@ -178,6 +178,7 @@ class ReaderSettingsStore {
   /// Salva per la serie e, insieme, come predefinito: l'ultima scelta è
   /// quasi sempre quella giusta anche per la prossima serie.
   Future<void> save(String seriesKey, ReaderSettings settings) async {
+    final now = DateTime.now().toUtc();
     for (final key in {seriesKey, globalSettingsKey}) {
       await db.into(db.readerSettingsRows).insertOnConflictUpdate(
             ReaderSettingsRowsCompanion.insert(
@@ -194,6 +195,7 @@ class ReaderSettingsStore {
               showProgress: Value(settings.showProgress),
               showScrollTop: Value(settings.showScrollTop),
               autoScroll: Value(settings.autoScroll),
+              updatedAt: Value(now),
             ),
           );
     }

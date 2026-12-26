@@ -449,8 +449,9 @@ dart compile exe bin/kagami_server.dart -o kagami-server
 ./kagami-server serve --setup <dall'app>    # 0.0.0.0:8080; --port per un'altra porta
 ```
 
-I dati stanno in `~/.local/share/kagami-server`, oppure dove indicano
-`--data` o `KAGAMI_DATA`. Dopo il primo avvio `--setup` non serve più.
+I dati stanno in `~/.local/share/kagami-server` (su Windows in
+`%LOCALAPPDATA%\kagami-server`), oppure dove indicano `--data` o `KAGAMI_DATA`.
+Dopo il primo avvio `--setup` non serve più.
 
 ## Il backend degli account
 

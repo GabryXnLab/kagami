@@ -355,17 +355,24 @@ class PathFiles implements RemoteFiles {
     }
   }
 
-  Future<String> _download(String address) => cache.store(
-        keyOf(address),
-        (target) async {
-          final from = await target.exists() ? await target.length() : 0;
-          await shelf.transport.download(
-            shelf.pathOf(_relative(address)),
-            target,
-            resumeFrom: from,
-          );
-        },
-      );
+  Future<String> _download(String address) async {
+    final path = shelf.pathOf(_relative(address));
+    return cache.store(
+      keyOf(address),
+      (target) async {
+        final from = await target.exists() ? await target.length() : 0;
+        await shelf.transport.download(path, target, resumeFrom: from);
+      },
+      version: await resumeVersion(shelf.transport, path),
+    );
+  }
+}
+
+/// La versione di un file, per sapere se un pezzo lasciato a metà è ancora
+/// suo: l'etag se il server lo dà, altrimenti dimensione e data.
+Future<String> resumeVersion(StorageTransport transport, String path) async {
+  final entry = await transport.stat(path);
+  return entry?.etag ?? '${entry?.size}@${entry?.modified?.toUtc().toIso8601String()}';
 }
 
 class _Fetch {

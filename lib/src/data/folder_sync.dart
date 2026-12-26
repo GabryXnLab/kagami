@@ -1041,7 +1041,11 @@ class FolderSync {
           await _deleteIfExists(metaFile);
         }
         await SyncFiles._write(metaFile, jsonEncode(expectedMeta));
-        await remote.download(item.id, partial);
+        await downloadSameVersion(
+          partial,
+          item.contentKey,
+          () => remote.download(item.id, partial),
+        );
         final expectedMd5 = item.md5?.toLowerCase();
         if (expectedMd5 != null && expectedMd5.isNotEmpty) {
           final actualMd5 = await _computeFileMd5(partial);

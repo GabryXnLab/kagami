@@ -60,9 +60,26 @@ dependencies:
   webview_flutter: ^4.14.1
   kagami_archive:
     path: packages/kagami_archive
+  metron_core:
+    git:
+      url: https://github.com/GabryXnLab/metron.git
+      path: packages/metron_core
+      ref: metron-v0.5.0
+  metron_ui:
+    git:
+      url: https://github.com/GabryXnLab/metron.git
+      path: packages/metron_ui
+      ref: metron-v0.5.0
   supabase_flutter: ^2.18.3
   flutter_secure_storage: ^11.2.0
   dart_smb2: 0.4.0
+
+dependency_overrides:
+  metron_core:
+    git:
+      url: https://github.com/GabryXnLab/metron.git
+      path: packages/metron_core
+      ref: metron-v0.5.0
 
 dev_dependencies:
   flutter_test:
@@ -95,24 +112,6 @@ flutter:
   assets:
     - assets/providers/
     - assets/licenses/
-
-  fonts:
-    - family: Figtree
-      fonts:
-        - asset: fonts/Figtree-Light.ttf
-          weight: 300
-        - asset: fonts/Figtree-Regular.ttf
-          weight: 400
-        - asset: fonts/Figtree-Medium.ttf
-          weight: 500
-        - asset: fonts/Figtree-SemiBold.ttf
-          weight: 600
-        - asset: fonts/Figtree-Bold.ttf
-          weight: 700
-        - asset: fonts/Figtree-ExtraBold.ttf
-          weight: 800
-        - asset: fonts/Figtree-Black.ttf
-          weight: 900
 
   # To add assets to your application, add an assets section, like this:
   # assets:

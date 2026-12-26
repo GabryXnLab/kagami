@@ -162,6 +162,7 @@ Documenti grandi, da leggere per sezione (`rg -n '^#'` e poi la parte che serve)
   (9.1.0) supporta al massimo 36, e una platform `android-37` "pura" non esiste
   più nel repository di Google: ci sono solo `37.0`, `37.1`, `37.2`. Alzare il
   vincolo senza aggiornare AGP fa fallire la build.
+- **Kit condiviso Metron (`~/repos/metron`)**: la config di base di Kagami (`proguard-rules.pro`, `gradle.properties`, `build.yaml`, `work-runtime:2.10.2`, `permission_handler ^12.0.0`, le 8 fix Drive Sync) è già allineata a Metron. `pubspec.yaml` e i workflow restano autonomi finché `GabryXnLab/metron` non sarà pubblico (per la CI e i fork) e i template non copriranno `server-*`, `dart_packages`, iOS e i secret extra di Kagami.
 - Il resto dei vincoli è per area, nei documenti della tabella sopra.
 
 ## Strumenti per gli agenti

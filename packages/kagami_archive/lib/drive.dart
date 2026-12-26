@@ -50,19 +50,29 @@ class DriveItem {
     this.md5,
     this.modified,
     this.parents = const [],
+    this.ownedByMe,
+    this.canTrash,
+    this.canEdit,
   });
 
-  factory DriveItem.fromJson(Map<String, Object?> json) => DriveItem(
-        id: json['id'] as String,
-        name: json['name'] as String? ?? '',
-        folder: json['mimeType'] == folderMimeType || json['folder'] == true,
-        size: int.tryParse('${json['size']}'),
-        md5: json['md5Checksum'] as String?,
-        modified: DateTime.tryParse('${json['modifiedTime']}'),
-        parents: (json['parents'] as List? ?? const [])
-            .whereType<String>()
-            .toList(growable: false),
-      );
+  factory DriveItem.fromJson(Map<String, Object?> json) {
+    final capabilities = json['capabilities'];
+    final capMap = capabilities is Map<String, Object?> ? capabilities : null;
+    return DriveItem(
+      id: json['id'] as String,
+      name: json['name'] as String? ?? '',
+      folder: json['mimeType'] == folderMimeType || json['folder'] == true,
+      size: int.tryParse('${json['size']}'),
+      md5: json['md5Checksum'] as String?,
+      modified: DateTime.tryParse('${json['modifiedTime']}'),
+      parents: (json['parents'] as List? ?? const [])
+          .whereType<String>()
+          .toList(growable: false),
+      ownedByMe: json['ownedByMe'] is bool ? json['ownedByMe'] as bool : null,
+      canTrash: capMap?['canTrash'] is bool ? capMap!['canTrash'] as bool : null,
+      canEdit: capMap?['canEdit'] is bool ? capMap!['canEdit'] as bool : null,
+    );
+  }
 
   final String id;
   final String name;
@@ -71,6 +81,9 @@ class DriveItem {
   final String? md5;
   final DateTime? modified;
   final List<String> parents;
+  final bool? ownedByMe;
+  final bool? canTrash;
+  final bool? canEdit;
 
   Map<String, Object?> toJson() => {
         'id': id,
@@ -80,6 +93,12 @@ class DriveItem {
         'md5Checksum': ?md5,
         'modifiedTime': ?modified?.toIso8601String(),
         if (parents.isNotEmpty) 'parents': parents,
+        'ownedByMe': ?ownedByMe,
+        if (canTrash != null || canEdit != null)
+          'capabilities': {
+            'canTrash': ?canTrash,
+            'canEdit': ?canEdit,
+          },
       };
 
   /// Il nome con cui il contenuto si ritrova in cache: l'impronta quando
@@ -125,10 +144,15 @@ class DrivePermission {
 }
 
 class DriveException implements Exception {
-  const DriveException(this.message, {this.status});
+  const DriveException(this.message, {this.status, this.reason});
 
   final String message;
   final int? status;
+  final String? reason;
+
+  /// Vero se lo spazio di archiviazione dell'account su Drive è esaurito.
+  bool get isStorageQuotaExceeded =>
+      status == HttpStatus.forbidden && reason == 'storageQuotaExceeded';
 
   @override
   String toString() => message;
@@ -181,9 +205,15 @@ class DriveClient {
     @visibleForTesting this.stall = const Duration(seconds: 20),
     @visibleForTesting this.answer = const Duration(seconds: 20),
     @visibleForTesting this.multipartLimit = 5 * 1024 * 1024,
+    @visibleForTesting this.resumableChunkSize = _defaultResumableChunkSize,
     @visibleForTesting this.textLimit = textLimitBytes,
     int connections = 8,
-  })  : _endpoint = endpoint ?? _drive,
+  })  : assert(
+          resumableChunkSize > 0 &&
+              resumableChunkSize % _chunkGranularityBytes == 0,
+          'resumableChunkSize deve essere un multiplo positivo di 256 KiB',
+        ),
+        _endpoint = endpoint ?? _drive,
         _http = HttpClient() {
     _http
       ..connectionTimeout = const Duration(seconds: 10)
@@ -211,6 +241,15 @@ class DriveClient {
   /// indica per il caricamento multipart.
   final int multipartLimit;
 
+  /// Dimensione dei chunk nel caricamento riprendibile (multiplo di 256 KiB).
+  final int resumableChunkSize;
+
+  /// Granularità obbligatoria dei chunk resumable di Google Drive (256 KiB).
+  static const int _chunkGranularityBytes = 256 * 1024;
+
+  /// Dimensione predefinita del chunk resumable (1 MiB, multiplo di 256 KiB).
+  static const int _defaultResumableChunkSize = 1024 * 1024;
+
   /// Il tetto di [text]: un indice altrui enorme è un errore, non memoria
   /// piena.
   final int textLimit;
@@ -225,7 +264,7 @@ class DriveClient {
   static Uri _drive(String path, Map<String, String> query) =>
       Uri.https('www.googleapis.com', path, query);
   static const String _fields =
-      'nextPageToken,files(id,name,mimeType,size,md5Checksum,modifiedTime,parents)';
+      'nextPageToken,files(id,name,mimeType,size,md5Checksum,modifiedTime,parents,ownedByMe,capabilities(canTrash,canEdit))';
 
   /// Una ricerca, con tutte le sue pagine.
   Future<List<DriveItem>> query(String q, {String orderBy = 'name'}) async {
@@ -393,6 +432,12 @@ class DriveClient {
     String method,
     Uri uri, {
     int from = 0,
+    Set<int> acceptedStatuses = const {
+      HttpStatus.ok,
+      HttpStatus.created,
+      HttpStatus.noContent,
+      HttpStatus.partialContent,
+    },
     Map<String, String> headers = const {},
     Future<void> Function(HttpClientRequest request)? write,
   }) async {
@@ -462,14 +507,12 @@ class DriveClient {
         rethrow;
       }
       final status = response.statusCode;
-      if (status == HttpStatus.ok ||
-          status == HttpStatus.created ||
-          status == HttpStatus.noContent ||
-          status == HttpStatus.partialContent) {
+      if (acceptedStatuses.contains(status)) {
         network.succeeded();
         return response;
       }
       final body = await utf8.decodeStream(_watch(response)).catchError((_) => '');
+      final reason = _parseErrorReason(body);
       if (status == HttpStatus.unauthorized && !refreshed) {
         refreshed = true;
         refresh = true;
@@ -480,10 +523,17 @@ class DriveClient {
       // aspettare è la risposta giusta, arrendersi no. L'attesa vale per
       // tutte le richieste di questo client, non solo per quella respinta,
       // altrimenti le altre corsie continuano a sbattere contro lo stesso
-      // limite e lo allungano.
-      final throttled = status == 429 ||
-          status >= 500 ||
-          (status == HttpStatus.forbidden && body.contains('ateLimitExceeded'));
+      // limite e lo allungano. Lo spazio esaurito (`storageQuotaExceeded`)
+      // non si risolve ritentando.
+      final isStorageQuotaExceeded =
+          status == HttpStatus.forbidden && reason == 'storageQuotaExceeded';
+      final throttled = !isStorageQuotaExceeded &&
+          (status == 429 ||
+              status >= 500 ||
+              (status == HttpStatus.forbidden &&
+                  (reason == 'rateLimitExceeded' ||
+                      reason == 'userRateLimitExceeded' ||
+                      body.contains('ateLimitExceeded'))));
       if (throttled && attempt < 7) {
         final backoff = Duration(milliseconds: (500 << attempt) * (0.75 + _random.nextDouble() / 2) ~/ 1);
         final seconds = int.tryParse(response.headers.value(HttpHeaders.retryAfterHeader)?.trim() ?? '');
@@ -494,7 +544,8 @@ class DriveClient {
       }
       if (status == HttpStatus.unauthorized ||
           (status == HttpStatus.forbidden &&
-              body.contains('insufficientPermissions'))) {
+              (reason == 'insufficientPermissions' ||
+                  body.contains('insufficientPermissions')))) {
         throw const DriveAuthRequired();
       }
       throw DriveException(
@@ -502,12 +553,36 @@ class DriveClient {
             ? 'File non trovato su Drive'
             : 'Drive ha risposto $status',
         status: status,
+        reason: reason,
       );
     }
   }
 
+  static String? _parseErrorReason(String body) {
+    if (body.isEmpty) return null;
+    try {
+      final decoded = jsonDecode(body);
+      if (decoded is Map<String, Object?>) {
+        final err = decoded['error'];
+        if (err is Map<String, Object?>) {
+          final errors = err['errors'];
+          if (errors is List && errors.isNotEmpty) {
+            final first = errors.first;
+            if (first is Map<String, Object?>) {
+              final reason = first['reason'];
+              if (reason is String && reason.isNotEmpty) return reason;
+            }
+          }
+        }
+      }
+    } on FormatException {
+      // Corpo non JSON: nessun motivo strutturato.
+    }
+    return null;
+  }
+
   static const String _itemFields =
-      'id,name,mimeType,size,md5Checksum,modifiedTime,parents';
+      'id,name,mimeType,size,md5Checksum,modifiedTime,parents,ownedByMe,capabilities(canTrash,canEdit)';
 
   /// Un file o una cartella per identificativo: dice se c'è, se lo si vede
   /// e come si chiama.
@@ -597,33 +672,107 @@ class DriveClient {
         },
       ));
     }
-    final session = await _send(
-      id == null ? 'POST' : 'PATCH',
-      _endpoint(path, {
-        'uploadType': 'resumable',
-        'supportsAllDrives': 'true',
-      }),
-      headers: {'X-Upload-Content-Length': '$length'},
-      write: _jsonBody(metadata),
-    );
-    await _watch(session).drain<void>();
-    final location = session.headers.value(HttpHeaders.locationHeader);
-    if (location == null) {
-      throw const DriveException('Drive non ha aperto il caricamento');
-    }
-    final target = Uri.parse(location);
-    final response = await _send(
-      'PUT',
-      target.replace(queryParameters: {
+    const maxSessionRecreations = 2;
+    for (var recreation = 0; ; recreation++) {
+      final session = await _send(
+        id == null ? 'POST' : 'PATCH',
+        _endpoint(path, {
+          'uploadType': 'resumable',
+          'supportsAllDrives': 'true',
+        }),
+        headers: {'X-Upload-Content-Length': '$length'},
+        write: _jsonBody(metadata),
+      );
+      await _watch(session).drain<void>();
+      final location = session.headers.value(HttpHeaders.locationHeader);
+      if (location == null || location.isEmpty) {
+        throw const DriveException('Drive non ha aperto il caricamento');
+      }
+      final target = Uri.parse(location);
+      final sessionUri = target.replace(queryParameters: {
         ...target.queryParameters,
         'fields': _itemFields,
-      }),
-      write: (request) async {
-        request.contentLength = length;
-        await request.addStream(file.openRead());
+      });
+      try {
+        return await _uploadResumableChunks(sessionUri, file, length);
+      } on DriveException catch (error) {
+        final expired = error.status == HttpStatus.notFound ||
+            error.status == HttpStatus.gone;
+        if (expired && recreation < maxSessionRecreations) {
+          continue;
+        }
+        rethrow;
+      }
+    }
+  }
+
+  static int _parseCommittedBytes(String? rangeHeader) {
+    if (rangeHeader == null || rangeHeader.isEmpty) return 0;
+    final match = RegExp(r'bytes=\d+-(\d+)').firstMatch(rangeHeader);
+    if (match == null) return 0;
+    final end = int.tryParse(match.group(1)!);
+    if (end == null || end < 0) return 0;
+    return end + 1;
+  }
+
+  Future<Uint8List> _readChunk(File file, int offset, int maxBytes) async {
+    final builder = BytesBuilder(copy: false);
+    await for (final data in file.openRead(offset, offset + maxBytes)) {
+      builder.add(data);
+    }
+    return builder.takeBytes();
+  }
+
+  Future<DriveItem> _uploadResumableChunks(
+    Uri sessionUri,
+    File file,
+    int totalSize,
+  ) async {
+    var offset = 0;
+    while (offset < totalSize) {
+      final remaining = totalSize - offset;
+      final targetLength =
+          remaining < resumableChunkSize ? remaining : resumableChunkSize;
+      final chunk = await _readChunk(file, offset, targetLength);
+      if (chunk.isEmpty) {
+        throw DriveException(
+          'File troncato durante il caricamento all\'offset $offset su $totalSize',
+        );
+      }
+      final end = offset + chunk.length - 1;
+      final response = await _send(
+        'PUT',
+        sessionUri,
+        acceptedStatuses: const {200, 201, 308},
+        headers: {
+          HttpHeaders.contentRangeHeader: 'bytes $offset-$end/$totalSize',
+        },
+        write: (request) async {
+          request.contentLength = chunk.length;
+          request.add(chunk);
+        },
+      );
+      if (response.statusCode == HttpStatus.ok ||
+          response.statusCode == HttpStatus.created) {
+        return _item(response);
+      }
+      // HTTP 308 Resume Incomplete: avanza fino all'ultimo byte confermato.
+      await _watch(response).drain<void>();
+      final committed =
+          _parseCommittedBytes(response.headers.value(HttpHeaders.rangeHeader));
+      offset = committed > offset ? committed : offset + chunk.length;
+    }
+
+    // Se l'ultimo chunk ha risposto 308, interroga lo stato finale.
+    final probe = await _send(
+      'PUT',
+      sessionUri,
+      acceptedStatuses: const {200, 201},
+      headers: {
+        HttpHeaders.contentRangeHeader: 'bytes */$totalSize',
       },
     );
-    return _item(response);
+    return _item(probe);
   }
 
   /// Cambia il nome di un file o di una cartella, lasciandolo dov'è.

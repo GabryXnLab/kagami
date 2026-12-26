@@ -2,8 +2,10 @@
 /// giro vero fra una cartella temporanea e un Drive in memoria.
 library;
 
+import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kagami/src/data/cleanup.dart';
 import 'package:kagami/src/data/drive.dart';
@@ -233,6 +235,7 @@ void main() {
 
     test('pezzi a metà e file nascosti restano fuori', () {
       expect(isSyncable('S/chapters/0001.part/0001.webp'), isFalse);
+      expect(isSyncable('S/chapters/0001/0001.webp.part.meta'), isFalse);
       expect(isSyncable('reading/downloads.json.tmp'), isFalse);
       expect(isSyncable('.foldersync/x'), isFalse);
       expect(isSyncable('S/chapters/0001/0001.webp'), isTrue);
@@ -254,13 +257,19 @@ void main() {
     });
     tearDown(() => temp.delete(recursive: true));
 
-    FolderSync sync(SyncDirection direction, {bool deletions = false}) => FolderSync(
+    FolderSync sync(
+      SyncDirection direction, {
+      bool deletions = false,
+      Future<RemoteRootState> Function(String folderId)? checkRoot,
+    }) =>
+        FolderSync(
           remote: drive,
           root: root,
           folderId: FakeRemote.rootId,
           direction: direction,
           deletions: deletions,
           files: files,
+          checkRoot: checkRoot,
         );
 
     File local(String path) => File(p.joinAll([root, ...path.split('/')]));
@@ -372,6 +381,108 @@ void main() {
       expect(report.error, isNotNull);
       expect(await files.busy(), isFalse);
     });
+
+    test('radice assente o non verificabile ferma il giro senza deleteLocal',
+        () async {
+      drive.put('S/chapters/0001/0001.webp', 'tavola');
+      await sync(SyncDirection.download).run();
+      drive.remove('S/chapters/0001/0001.webp');
+
+      final absent = await sync(
+        SyncDirection.download,
+        deletions: true,
+        checkRoot: (_) async => RemoteRootState.absent,
+      ).run();
+      expect(absent.error, isNotNull);
+      expect(absent.deletedLocal, 0);
+      expect(await local('S/chapters/0001/0001.webp').exists(), isTrue);
+
+      final unknown = await sync(
+        SyncDirection.download,
+        deletions: true,
+        checkRoot: (_) async => RemoteRootState.unknown,
+      ).run();
+      expect(unknown.error, isNotNull);
+      expect(unknown.deletedLocal, 0);
+      expect(await local('S/chapters/0001/0001.webp').exists(), isTrue);
+    });
+
+    test('normalizzazione NFC e collisioni case-insensitive generano avvisi',
+        () async {
+      drive.putRaw(
+        name: 'caf\u0065\u0301.webp',
+        content: 'primo',
+        parentId: FakeRemote.rootId,
+      );
+      drive.putRaw(
+        name: 'CAF\u00C9.webp',
+        content: 'secondo',
+        parentId: FakeRemote.rootId,
+      );
+
+      final report = await sync(SyncDirection.download).run();
+      expect(report.error, isNull);
+      expect(report.downloaded, 1);
+      expect(report.warnings, hasLength(1));
+      expect(await local('caf\u00E9.webp').readAsString(), 'primo');
+    });
+
+    test('cestino remoto saltato con avviso se canTrash o ownedByMe è false',
+        () async {
+      drive.put('S/1.webp', 'uno', canTrash: false);
+      drive.put('S/2.webp', 'due', ownedByMe: false);
+      await sync(SyncDirection.both).run();
+      await local('S/1.webp').delete();
+      await local('S/2.webp').delete();
+
+      final report = await sync(SyncDirection.both, deletions: true).run();
+      expect(report.error, isNull);
+      expect(report.trashed, 0);
+      expect(report.warnings, hasLength(2));
+      expect(drive.content('S/1.webp'), 'uno');
+      expect(drive.content('S/2.webp'), 'due');
+    });
+
+    test('sidecar .part.meta non coerente scarta il .part e verifica MD5 finale',
+        () async {
+      drive.put('S/1.webp', 'contenuto-nuovo');
+      final partial = File('${local('S/1.webp').path}.part');
+      final meta = File('${partial.path}.meta');
+      await partial.parent.create(recursive: true);
+      await partial.writeAsString('vecchio-pezzo');
+      await meta.writeAsString(jsonEncode({
+        'id': 'altro-id',
+        'md5': '0000',
+        'modified': '2025-01-01T00:00:00.000Z',
+      }));
+
+      final report = await sync(SyncDirection.download).run();
+      expect(report.error, isNull);
+      expect(report.downloaded, 1);
+      expect(await local('S/1.webp').readAsString(), 'contenuto-nuovo');
+      expect(await partial.exists(), isFalse);
+      expect(await meta.exists(), isFalse);
+
+      // Un download corrotto che non combacia con l'MD5 remoto viene scartato.
+      drive.put('S/corrotto.webp', 'atteso');
+      drive.corruptDownloadId = drive.idOf('S/corrotto.webp');
+      final failed = await sync(SyncDirection.download).run();
+      expect(failed.failed, 1);
+      expect(await local('S/corrotto.webp').exists(), isFalse);
+      expect(await File('${local('S/corrotto.webp').path}.part').exists(), isFalse);
+      expect(await File('${local('S/corrotto.webp').path}.part.meta').exists(), isFalse);
+    });
+
+    test('due giri concorrenti nello stesso processo non entrano insieme',
+        () async {
+      drive.put('a', 'x');
+      drive.delayListing = const Duration(milliseconds: 120);
+      final first = sync(SyncDirection.download).run();
+      await expectLater(sync(SyncDirection.download).run(), throwsA(isA<SyncBusy>()));
+      final report = await first;
+      expect(report.error, isNull);
+      expect(await files.busy(), isFalse);
+    });
   });
 }
 
@@ -387,8 +498,11 @@ class FakeRemote implements SyncRemote {
   final Map<String, String> _contents = {};
   var _next = 0;
   bool offline = false;
+  String? corruptDownloadId;
+  Duration delayListing = Duration.zero;
 
   String _id() => 'id${_next++}';
+  static String _md5(String text) => md5.convert(utf8.encode(text)).toString();
 
   String _folderFor(String path) {
     var parent = rootId;
@@ -414,7 +528,13 @@ class FakeRemote implements SyncRemote {
         .firstOrNull;
   }
 
-  void put(String path, String content) {
+  void put(
+    String path,
+    String content, {
+    bool? ownedByMe,
+    bool? canTrash,
+    bool? canEdit,
+  }) {
     final parts = path.split('/');
     final parent = _folderFor(parts.sublist(0, parts.length - 1).join('/'));
     final old = _find(path);
@@ -422,12 +542,33 @@ class FakeRemote implements SyncRemote {
       id: old?.id ?? _id(),
       name: parts.last,
       size: content.length,
-      md5: '${content.hashCode}',
+      md5: _md5(content),
       modified: DateTime.utc(2026, 1, 1),
       parents: [parent],
+      ownedByMe: ownedByMe,
+      canTrash: canTrash,
+      canEdit: canEdit,
     ));
     _contents[item.id] = content;
   }
+
+  void putRaw({
+    required String name,
+    required String content,
+    required String parentId,
+  }) {
+    final item = _add(DriveItem(
+      id: _id(),
+      name: name,
+      size: content.length,
+      md5: _md5(content),
+      modified: DateTime.utc(2026, 1, 1),
+      parents: [parentId],
+    ));
+    _contents[item.id] = content;
+  }
+
+  String? idOf(String path) => _find(path)?.id;
 
   void remove(String path) {
     final item = _find(path);
@@ -447,6 +588,9 @@ class FakeRemote implements SyncRemote {
   @override
   Future<List<DriveItem>> childrenOf(List<String> folderIds) async {
     _check();
+    if (delayListing > Duration.zero) {
+      await Future<void>.delayed(delayListing);
+    }
     return [
       for (final item in _items.values)
         if (item.parents.any(folderIds.contains)) item,
@@ -456,6 +600,10 @@ class FakeRemote implements SyncRemote {
   @override
   Future<void> download(String id, File target) async {
     _check();
+    if (id == corruptDownloadId) {
+      await target.writeAsString('dati-corrotti');
+      return;
+    }
     await target.writeAsString(_contents[id]!);
   }
 
@@ -474,7 +622,7 @@ class FakeRemote implements SyncRemote {
       id: id ?? _id(),
       name: name ?? old!.name,
       size: content.length,
-      md5: '${content.hashCode}',
+      md5: _md5(content),
       modified: modified,
       parents: parentId == null ? old!.parents : [parentId],
     ));

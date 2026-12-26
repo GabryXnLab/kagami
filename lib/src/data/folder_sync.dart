@@ -38,7 +38,9 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 
+import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
+import 'package:unorm_dart/unorm_dart.dart' as unorm;
 
 import '../format/malf.dart';
 import '../l10n.dart';
@@ -167,6 +169,7 @@ class SyncReport {
     this.failed = 0,
     this.error,
     this.scheduled = false,
+    this.warnings = const [],
   });
 
   factory SyncReport.fromJson(Map<String, Object?> json) => SyncReport(
@@ -178,6 +181,9 @@ class SyncReport {
         failed: (json['failed'] as num?)?.toInt() ?? 0,
         error: json['error'] as String?,
         scheduled: json['scheduled'] == true,
+        warnings: (json['warnings'] as List? ?? const [])
+            .whereType<String>()
+            .toList(growable: false),
       );
 
   final DateTime at;
@@ -195,6 +201,9 @@ class SyncReport {
   /// Partito all'ora programmata, non da un tocco.
   final bool scheduled;
 
+  /// Avvisi non bloccanti raccolti durante il giro (collisioni, cestino saltato).
+  final List<String> warnings;
+
   bool get changed => downloaded + uploaded + deletedLocal + trashed > 0;
 
   Map<String, Object?> toJson() => {
@@ -206,6 +215,7 @@ class SyncReport {
         'failed': failed,
         'error': ?error,
         if (scheduled) 'scheduled': true,
+        if (warnings.isNotEmpty) 'warnings': warnings,
       };
 }
 
@@ -302,13 +312,24 @@ const Set<String> serverOwnedFiles = {
 bool isServerOwned(String path) =>
     serverOwnedFiles.contains(p.posix.basename(path));
 
+/// Stato della cartella radice su Drive verificato prima della scansione BFS.
+enum RemoteRootState { present, absent, unknown }
+
+/// Normalizza un segmento o percorso in Unicode NFC per evitare duplicati
+/// tra Android, macOS e Drive.
+String _normalizeNfc(String value) => unorm.nfc(value);
+
+/// Chiave normalizzata NFC e case-insensitive per rilevare collisioni.
+String _foldKey(String path) => _normalizeNfc(path).toLowerCase();
+
 /// Se un percorso fa parte della libreria. Restano fuori i file nascosti —
 /// FolderSync e Android ne lasciano — e i pezzi a metà dei download
-/// (`.part`, `.tmp`), che diventano file veri solo a copia finita.
+/// (`.part`, `.part.meta`, `.tmp`), che diventano file veri solo a copia finita.
 bool isSyncable(String path) {
   for (final segment in p.posix.split(path)) {
     if (segment.startsWith('.') ||
         segment.endsWith('.part') ||
+        segment.endsWith('.part.meta') ||
         segment.endsWith('.tmp')) {
       return false;
     }
@@ -581,40 +602,138 @@ class SyncFiles {
   }
 }
 
-/// Il lucchetto di un giro: un file che chi lo tiene ritocca ogni tanto.
+/// Il lucchetto di un giro: un mutex in-process più un file atomico con
+/// heartbeat.
 ///
 /// Un lucchetto del sistema operativo non servirebbe: i due motori stanno
-/// nello stesso processo, e per il sistema sono la stessa persona. Uno
-/// lasciato da un giro morto a metà — l'app uccisa — vale finché non è
+/// nello stesso processo, e per il sistema sono la stessa persona. Il mutex
+/// statico e `create(exclusive: true)` chiudono la race TOCTOU fra UI e
+/// `FolderSyncWorker`; un file lasciato da un giro morto vale finché non è
 /// vecchio di [_stale].
 class _SyncLock {
   _SyncLock(this.file);
 
   final File file;
   Timer? _beat;
+  Completer<void>? _inProcess;
+  bool _acquiredFile = false;
+
+  static final Map<String, Future<void>> _inProcessLocks = {};
 
   static const Duration _stale = Duration(minutes: 2);
   static const Duration _interval = Duration(seconds: 30);
 
+  String get _lockKey => p.normalize(file.absolute.path);
+
   Future<bool> held() async {
+    if (_inProcessLocks.containsKey(_lockKey)) return true;
     if (!await file.exists()) return false;
     final touched = await file.lastModified();
     return DateTime.now().difference(touched) < _stale;
   }
 
   Future<void> acquire() async {
-    if (await held()) throw const SyncBusy();
-    await file.parent.create(recursive: true);
-    await file.writeAsString('$pid');
-    _beat = Timer.periodic(_interval, (_) {
-      file.setLastModified(DateTime.now()).catchError((_) {});
-    });
+    final key = _lockKey;
+    if (_inProcessLocks.containsKey(key)) throw const SyncBusy();
+    final completer = Completer<void>();
+    _inProcessLocks[key] = completer.future;
+    _inProcess = completer;
+
+    try {
+      await file.parent.create(recursive: true);
+      final created = await _tryCreateExclusive();
+      if (!created) {
+        if (await _isFileStale()) {
+          await _deleteIfExists(file);
+          if (!await _tryCreateExclusive()) throw const SyncBusy();
+        } else {
+          throw const SyncBusy();
+        }
+      }
+      _acquiredFile = true;
+      await file.writeAsString('$pid', flush: true);
+      _beat = Timer.periodic(_interval, (_) {
+        file.setLastModified(DateTime.now()).catchError((_) {});
+      });
+    } on Object {
+      if (_acquiredFile) {
+        _acquiredFile = false;
+        await _deleteIfExists(file);
+      }
+      _inProcessLocks.remove(key);
+      if (!completer.isCompleted) completer.complete();
+      _inProcess = null;
+      rethrow;
+    }
+  }
+
+  Future<bool> _tryCreateExclusive() async {
+    try {
+      await file.create(exclusive: true);
+      return true;
+    } on FileSystemException {
+      if (await file.exists()) return false;
+      rethrow;
+    }
+  }
+
+  Future<bool> _isFileStale() async {
+    try {
+      if (!await file.exists()) return true;
+      final touched = await file.lastModified();
+      return DateTime.now().difference(touched) >= _stale;
+    } on FileSystemException {
+      return false;
+    }
   }
 
   Future<void> release() async {
     _beat?.cancel();
-    await file.delete().catchError((_) => file);
+    _beat = null;
+    if (_acquiredFile) {
+      _acquiredFile = false;
+      await _deleteIfExists(file);
+    }
+    final key = _lockKey;
+    final completer = _inProcess;
+    if (completer != null) {
+      _inProcess = null;
+      _inProcessLocks.remove(key);
+      if (!completer.isCompleted) completer.complete();
+    }
   }
+}
+
+Future<void> _deleteIfExists(File file) async {
+  try {
+    if (await file.exists()) await file.delete();
+  } on FileSystemException {
+    // Pulizia best-effort sui file temporanei e di lock.
+  }
+}
+
+class _DigestSink implements Sink<Digest> {
+  Digest? value;
+
+  @override
+  void add(Digest data) => value = data;
+
+  @override
+  void close() {}
+}
+
+Future<String> _computeFileMd5(File file) async {
+  final output = _DigestSink();
+  final input = md5.startChunkedConversion(output);
+  await for (final chunk in file.openRead()) {
+    input.add(chunk);
+  }
+  input.close();
+  final digest = output.value;
+  if (digest == null) {
+    throw FileSystemException('Calcolo MD5 fallito', file.path);
+  }
+  return digest.toString().toLowerCase();
 }
 
 /// Un giro di sincronizzazione.
@@ -627,6 +746,7 @@ class FolderSync {
     required this.deletions,
     required this.files,
     this.scheduled = false,
+    this.checkRoot,
   });
 
   final SyncRemote remote;
@@ -636,6 +756,9 @@ class FolderSync {
   final bool deletions;
   final SyncFiles files;
   final bool scheduled;
+
+  /// Verifica esplicita dello stato della cartella radice remota prima del BFS.
+  final Future<RemoteRootState> Function(String folderId)? checkRoot;
 
   /// Copie insieme: le tavole sono piccole, e con una sola la sincronizzazione
   /// aspetterebbe la rete fra un file e l'altro.
@@ -648,6 +771,7 @@ class FolderSync {
   final Map<String, DriveItem> _remoteFiles = {};
   final Map<String, String> _remoteFolders = {};
   final Map<String, Future<String>> _creating = {};
+  final List<String> _warnings = [];
   late Map<String, SyncRecord> _state;
   bool _dirty = false;
 
@@ -721,17 +845,19 @@ class FolderSync {
           if (cancelled?.call() ?? false) throw const SyncCancelled();
           final action = queue.removeAt(0);
           try {
-            await _perform(action);
-            switch (action.kind) {
-              case SyncActionKind.download:
-                downloaded++;
-              case SyncActionKind.upload:
-                uploaded++;
-              case SyncActionKind.deleteLocal:
-                deletedLocal++;
-                touched.add(p.posix.dirname(action.path));
-              case SyncActionKind.trashRemote:
-                trashed++;
+            final executed = await _perform(action);
+            if (executed) {
+              switch (action.kind) {
+                case SyncActionKind.download:
+                  downloaded++;
+                case SyncActionKind.upload:
+                  uploaded++;
+                case SyncActionKind.deleteLocal:
+                  deletedLocal++;
+                  touched.add(p.posix.dirname(action.path));
+                case SyncActionKind.trashRemote:
+                  trashed++;
+              }
             }
           } on DriveOffline {
             rethrow;
@@ -781,16 +907,52 @@ class FolderSync {
       failed: failed,
       error: error,
       scheduled: scheduled,
+      warnings: List<String>.unmodifiable(_warnings),
     );
     await files.writeReport(report);
     return report;
   }
 
+  Future<RemoteRootState> _verifyRemoteRoot() async {
+    final custom = checkRoot;
+    if (custom != null) return custom(folderId);
+    final current = remote;
+    if (current is DriveSyncRemote) {
+      try {
+        final item = await current.client.file(folderId);
+        return item.folder ? RemoteRootState.present : RemoteRootState.absent;
+      } on DriveOffline {
+        rethrow;
+      } on DriveAuthRequired {
+        rethrow;
+      } on DriveException catch (error) {
+        if (error.status == HttpStatus.notFound) {
+          return RemoteRootState.absent;
+        }
+        return RemoteRootState.unknown;
+      }
+    }
+    return RemoteRootState.present;
+  }
+
   /// Tutto l'albero di Drive, un livello alla volta e molte cartelle per
   /// richiesta: Drive non sa cercare "tutto quello che sta sotto".
   Future<void> _listRemote(bool Function()? cancelled) async {
+    // Una radice assente, cestinata o non verificabile non deve mai tradursi
+    // in un elenco vuoto che porterebbe a deleteLocal dell'intera libreria.
+    final rootState = await _verifyRemoteRoot();
+    if (rootState != RemoteRootState.present) {
+      throw DriveException(
+        rootState == RemoteRootState.absent
+            ? 'Cartella radice su Drive assente o cestinata: sincronizzazione fermata'
+            : 'Impossibile verificare la cartella radice su Drive: sincronizzazione fermata',
+      );
+    }
+
     _remoteFolders[''] = folderId;
     final pathOf = <String, String>{folderId: ''};
+    final folderFoldKeys = <String, String>{};
+    final fileFoldKeys = <String, String>{};
     var level = [folderId];
     while (level.isNotEmpty) {
       final next = <String>[];
@@ -806,25 +968,51 @@ class FolderSync {
             orElse: () => '',
           );
           final base = pathOf[parent];
-          if (base == null || item.name.contains('/')) continue;
-          final path = base.isEmpty ? item.name : '$base/${item.name}';
+          final name = _normalizeNfc(item.name);
+          if (base == null || name.isEmpty || name.contains('/')) continue;
+          final path = base.isEmpty ? name : '$base/$name';
           if (!isSyncable(path)) continue;
+          final key = _foldKey(path);
           if (item.folder) {
-            if (_remoteFolders.containsKey(path)) continue;
+            final fileConflict = fileFoldKeys[key];
+            if (fileConflict != null) {
+              _warnings.add(
+                'Cartella in collisione con un file su Drive saltata: $path (conflitto con $fileConflict)',
+              );
+              continue;
+            }
+            final folderConflict = folderFoldKeys[key];
+            if (folderConflict != null) {
+              if (_remoteFolders[folderConflict] != item.id) {
+                _warnings.add(
+                  'Cartella duplicata o in collisione su Drive saltata: $path (conflitto con $folderConflict)',
+                );
+              }
+              continue;
+            }
+            folderFoldKeys[key] = path;
             _remoteFolders[path] = item.id;
             pathOf[item.id] = path;
             next.add(item.id);
           } else if (item.size != null) {
             // Senza misura è un documento di Google, non un file: non si
             // scarica così com'è e non fa parte di un archivio MALF.
-            final other = _remoteFiles[path];
-            // Due file con lo stesso nome nella stessa cartella, che Drive
-            // permette: conta il più recente.
-            if (other == null ||
-                (item.modified ?? DateTime(0))
-                    .isAfter(other.modified ?? DateTime(0))) {
-              _remoteFiles[path] = item;
+            final folderConflict = folderFoldKeys[key];
+            if (folderConflict != null) {
+              _warnings.add(
+                'File in collisione con una cartella su Drive saltato: $path (conflitto con $folderConflict)',
+              );
+              continue;
             }
+            final fileConflict = fileFoldKeys[key];
+            if (fileConflict != null) {
+              _warnings.add(
+                'File duplicato o in collisione su Drive saltato: $path (conflitto con $fileConflict)',
+              );
+              continue;
+            }
+            fileFoldKeys[key] = path;
+            _remoteFiles[path] = item;
           }
         }
       }
@@ -832,7 +1020,7 @@ class FolderSync {
     }
   }
 
-  Future<void> _perform(SyncAction action) async {
+  Future<bool> _perform(SyncAction action) async {
     final path = action.path;
     final file = File(p.joinAll([root, ...p.posix.split(path)]));
     switch (action.kind) {
@@ -840,8 +1028,34 @@ class FolderSync {
         final item = _remoteFiles[path]!;
         await file.parent.create(recursive: true);
         final partial = File('${file.path}.part');
+        final metaFile = File('${partial.path}.meta');
+        final expectedMeta = <String, Object?>{
+          'id': item.id,
+          'md5': item.md5?.toLowerCase(),
+          'modified': item.modified?.toUtc().toIso8601String(),
+        };
+        if (await partial.exists() &&
+            !await _isPartMetaMatching(metaFile, expectedMeta)) {
+          // Evita di concatenare con Range byte di una versione diversa.
+          await _deleteIfExists(partial);
+          await _deleteIfExists(metaFile);
+        }
+        await SyncFiles._write(metaFile, jsonEncode(expectedMeta));
         await remote.download(item.id, partial);
+        final expectedMd5 = item.md5?.toLowerCase();
+        if (expectedMd5 != null && expectedMd5.isNotEmpty) {
+          final actualMd5 = await _computeFileMd5(partial);
+          if (actualMd5 != expectedMd5) {
+            await _deleteIfExists(partial);
+            await _deleteIfExists(metaFile);
+            throw FileSystemException(
+              'Verifica MD5 fallita per $path (atteso: $expectedMd5, ottenuto: $actualMd5)',
+              file.path,
+            );
+          }
+        }
         await partial.rename(file.path);
+        await _deleteIfExists(metaFile);
         final modified = item.modified;
         if (modified != null) {
           // Con la data di Drive il confronto fra le due copie resta giusto
@@ -849,6 +1063,7 @@ class FolderSync {
           await file.setLastModified(modified).catchError((_) {});
         }
         _record(path, await _local(file), item);
+        return true;
       case SyncActionKind.upload:
         final stat = await file.stat();
         final existing = _remoteFiles[path];
@@ -863,15 +1078,41 @@ class FolderSync {
         );
         _remoteFiles[path] = item;
         _record(path, (size: stat.size, modified: stat.modified.millisecondsSinceEpoch), item);
+        return true;
       case SyncActionKind.deleteLocal:
         await file.delete();
         _state.remove(path);
         _dirty = true;
+        return true;
       case SyncActionKind.trashRemote:
-        await remote.trash(_remoteFiles[path]!.id);
+        final item = _remoteFiles[path]!;
+        if (item.canTrash == false || item.ownedByMe == false) {
+          _warnings.add(
+            'Cestino saltato su Drive per $path (permesso mancante o file non proprio)',
+          );
+          return false;
+        }
+        await remote.trash(item.id);
         _remoteFiles.remove(path);
         _state.remove(path);
         _dirty = true;
+        return true;
+    }
+  }
+
+  static Future<bool> _isPartMetaMatching(
+    File metaFile,
+    Map<String, Object?> expected,
+  ) async {
+    if (!await metaFile.exists()) return false;
+    try {
+      final decoded = jsonDecode(await metaFile.readAsString());
+      if (decoded is! Map<String, Object?>) return false;
+      return decoded['id'] == expected['id'] &&
+          decoded['md5'] == expected['md5'] &&
+          decoded['modified'] == expected['modified'];
+    } on Object {
+      return false;
     }
   }
 

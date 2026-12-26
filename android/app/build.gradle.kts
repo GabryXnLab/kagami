@@ -74,5 +74,6 @@ if (file("google-services.json").exists()) {
 
 dependencies {
     // Il controllo dei capitoli nuovi ad app chiusa (LibraryWatchWorker.kt).
-    implementation("androidx.work:work-runtime:2.9.0")
+    // 2.10.2 gestisce Service.onTimeout per dataSync su Android 15/16.
+    implementation("androidx.work:work-runtime:2.10.2")
 }

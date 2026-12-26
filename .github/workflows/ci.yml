@@ -97,6 +97,13 @@ jobs:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           channel: stable
           cache: true
+      - name: Configura accesso a metron (se presente)
+        env:
+          METRON_TOKEN: ${{ secrets.METRON_TOKEN }}
+        run: |
+          if [ -n "${METRON_TOKEN:-}" ]; then
+            git config --global url."https://x-access-token:${METRON_TOKEN}@github.com/GabryXnLab/metron".insteadOf "https://github.com/GabryXnLab/metron"
+          fi
       - run: flutter pub get
       # I .g.dart di drift sono in git: uno schema cambiato senza rigenerarli
       # compila lo stesso e si scopre solo a runtime.
@@ -280,6 +287,13 @@ jobs:
               echo "keyAlias=${ANDROID_KEY_ALIAS:-androiddebugkey}"
               echo "keyPassword=${ANDROID_KEY_PASSWORD:-${ANDROID_KEYSTORE_PASSWORD:-android}}"
             } > android/key.properties
+          fi
+      - name: Configura accesso a metron (se presente)
+        env:
+          METRON_TOKEN: ${{ secrets.METRON_TOKEN }}
+        run: |
+          if [ -n "${METRON_TOKEN:-}" ]; then
+            git config --global url."https://x-access-token:${METRON_TOKEN}@github.com/GabryXnLab/metron".insteadOf "https://github.com/GabryXnLab/metron"
           fi
       - run: flutter pub get
       - run: flutter build apk --"$BUILD_MODE" ${SPLIT_PER_ABI:+--split-per-abi} --dart-define=SENTRY_DSN="$SENTRY_DSN" --dart-define=GOOGLE_SERVER_CLIENT_SECRET="$GOOGLE_SERVER_CLIENT_SECRET" --dart-define=BACKEND_URL="$BACKEND_URL" --dart-define=BACKEND_ANON_KEY="$BACKEND_ANON_KEY" --dart-define=GOOGLE_SERVER_CLIENT_ID="$GOOGLE_SERVER_CLIENT_ID" --dart-define=CATALOG_URLS="$CATALOG_URLS" --dart-define=CATALOG_KEYS="$CATALOG_KEYS"

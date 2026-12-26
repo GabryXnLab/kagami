@@ -58,8 +58,9 @@ concurrency:
 # repo pubblici, e questo workflow esiste per non dipenderne.
 # Analisi e test non si ripetono qui: li fa `check` di ci.yml sullo stesso push.
 jobs:
-  android-per-abi:
-    name: APK per architettura
+  # Su push si compila e si invia su Telegram solo arm64-v8a.
+  android-arm64:
+    name: APK arm64-v8a
     if: ${{ !github.event.repository.private || github.event_name == 'workflow_dispatch' }}
     uses: GabryXnLab/flutter-ci/.github/workflows/flutter-build.yml@main
     with:
@@ -69,34 +70,7 @@ jobs:
       flutter_version: '3.47.4'
       platform: android
       build_mode: release
-      target_platform: android-arm,android-arm64,android-x64
-      split_per_abi: true
-      run_analyze: false
-      run_tests: false
-      telegram_topic_id: '6'
-    secrets:
-      TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-      TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-      GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
-      ANDROID_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
-      ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-      ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-      ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-      DART_DEFINES: SENTRY_DSN=${{ secrets.SENTRY_DSN }} GOOGLE_SERVER_CLIENT_SECRET=${{ secrets.GOOGLE_SERVER_CLIENT_SECRET }} BACKEND_URL=${{ secrets.BACKEND_URL }} BACKEND_ANON_KEY=${{ secrets.BACKEND_ANON_KEY }} GOOGLE_SERVER_CLIENT_ID=${{ secrets.GOOGLE_SERVER_CLIENT_ID }} CATALOG_URLS=${{ secrets.CATALOG_URLS }} CATALOG_KEYS=${{ secrets.CATALOG_KEYS }}
-
-  # Flutter dà o un APK per architettura o l'universale, mai tutti e due in un giro:
-  # due job in parallelo invece di due build una dopo l'altra.
-  android-universal:
-    name: APK universale
-    if: ${{ !github.event.repository.private || github.event_name == 'workflow_dispatch' }}
-    uses: GabryXnLab/flutter-ci/.github/workflows/flutter-build.yml@main
-    with:
-      app_name: Kagami
-      runner: github
-      flutter_version: '3.47.4'
-      platform: android
-      build_mode: release
-      target_platform: android-arm,android-arm64,android-x64
+      target_platform: android-arm64
       split_per_abi: false
       run_analyze: false
       run_tests: false
@@ -109,24 +83,5 @@ jobs:
       ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
       ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
       ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+      METRON_TOKEN: ${{ secrets.METRON_TOKEN }}
       DART_DEFINES: SENTRY_DSN=${{ secrets.SENTRY_DSN }} GOOGLE_SERVER_CLIENT_SECRET=${{ secrets.GOOGLE_SERVER_CLIENT_SECRET }} BACKEND_URL=${{ secrets.BACKEND_URL }} BACKEND_ANON_KEY=${{ secrets.BACKEND_ANON_KEY }} GOOGLE_SERVER_CLIENT_ID=${{ secrets.GOOGLE_SERVER_CLIENT_ID }} CATALOG_URLS=${{ secrets.CATALOG_URLS }} CATALOG_KEYS=${{ secrets.CATALOG_KEYS }}
-
-  # Senza account Apple Developer: l'IPA lo firma chi lo installa (AltStore,
-  # Sideloadly). Su iOS account e Drive restano spenti, quindi niente Firebase.
-  ios:
-    name: IPA non firmato
-    if: ${{ !github.event.repository.private || github.event_name == 'workflow_dispatch' }}
-    uses: GabryXnLab/flutter-ci/.github/workflows/flutter-build.yml@main
-    with:
-      app_name: Kagami
-      runner: github
-      flutter_version: '3.47.4'
-      platform: ios
-      build_mode: release
-      run_analyze: false
-      run_tests: false
-      telegram_topic_id: '6'
-    secrets:
-      TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-      TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-      DART_DEFINES: SENTRY_DSN=${{ secrets.SENTRY_DSN }} CATALOG_URLS=${{ secrets.CATALOG_URLS }} CATALOG_KEYS=${{ secrets.CATALOG_KEYS }}
